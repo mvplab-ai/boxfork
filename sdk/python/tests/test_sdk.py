@@ -31,7 +31,7 @@ import warnings
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "src"))
 
 import boxfork  # noqa: E402
-from boxfork import (BoxforkError, APIError, CommandError, DaemonUnreachable, GPUUnavailable, NotFound,  # noqa: E402
+from boxfork import (BoxforkError, APIError, CommandError, DaemonUnreachable, GPUCheckFailed, GPUUnavailable, NotFound,  # noqa: E402
                       BridgeCut, Mount, Pool, Sandbox, Snapshot, Toolkit, Unauthorized, Volume)
 import clients
 from relay import Relay, certificate
@@ -1414,18 +1414,20 @@ class TestRunSteps(RunStepsBase):
                           {"image": "python:3.12", "volumes": mounted}])
 
     def test_an_error_that_is_not_about_the_sandbox_reaches_the_caller(self):
-        """The command of the step and the probe both get an answer that is
-        about something else than this sandbox. The helper raises it and
-        starts no new sandbox: a new one would get the same answer.
+        """A command error that does not mean the sandbox ended reaches the
+        caller; the helper starts no replacement sandbox. A new one would get
+        the same answer.
 
         401 is about the key. A control service answers 502 or 503
         `cluster_unavailable` when it cannot reach the cluster of the sandbox,
         and asks for the call again when the cluster is back. That says as
-        little about the sandbox as no answer at all.
+        little about the sandbox as no answer at all. `gpu_check_failed` is a
+        known exception: it leaves the sandbox as it was, so no probe is needed.
         """
         for status, code, kind in ((401, "unauthorized", Unauthorized),
                                    (503, "cluster_unavailable", APIError),
-                                   (502, "cluster_unavailable", APIError)):
+                                   (502, "cluster_unavailable", APIError),
+                                   (502, "gpu_check_failed", GPUCheckFailed)):
             with self.subTest(status=status, code=code):
                 def step(_which, n, status=status, code=code):
                     if n == 1:
@@ -3113,6 +3115,7 @@ class TestTransport(Base):
             (401, answer("unauthorized", "the key is wrong"), Unauthorized, "unauthorized", "the key is wrong"),
             (404, answer("sandbox_not_found", "no sandbox sbx_1"), NotFound, "sandbox_not_found", "no sandbox sbx_1"),
             (409, answer("gpu_unavailable", "no free GPU"), GPUUnavailable, "gpu_unavailable", "no free GPU"),
+            (502, answer("gpu_check_failed", "GPU check failed: it sees no GPU"), GPUCheckFailed, "gpu_check_failed", "GPU check failed: it sees no GPU"),
             (409, answer("sandbox_reset", "it was reset"), boxfork.SandboxReset, "sandbox_reset", "it was reset"),
             (429, answer("limit_reached", "too many"), APIError, "limit_reached", "too many"),
             (500, b"oops", APIError, "http_error", "the daemon answered 500 X"),

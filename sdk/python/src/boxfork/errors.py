@@ -33,6 +33,16 @@ class GPUUnavailable(APIError):
     """The host has no free GPU of the kind asked for."""
 
 
+class GPUCheckFailed(APIError):
+    """A container does not see the GPUs it was given, or its GPU driver fails.
+
+    The fault is in the engine or the driver, not in the request. On a create
+    or fork, no sandbox is made. On a reset, the sandbox stays as it was. On a
+    wake, the sandbox stays suspended with its files. ``code`` is
+    ``gpu_check_failed``.
+    """
+
+
 class SandboxReset(APIError):
     """The sandbox was reset to a snapshot while the command or file operation ran, and it was stopped.
 
@@ -146,6 +156,8 @@ def from_response(status: int, code: str, message: str) -> APIError:
         return NotFound(status, code, message)
     if code == "gpu_unavailable":
         return GPUUnavailable(status, code, message)
+    if code == "gpu_check_failed":
+        return GPUCheckFailed(status, code, message)
     if code == "sandbox_reset":
         return SandboxReset(status, code, message)
     return APIError(status, code, message)

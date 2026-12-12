@@ -244,6 +244,12 @@ var ErrNotFound = errors.New("sandbox not found")
 // ErrPaused means the sandbox must be resumed first.
 var ErrPaused = errors.New("sandbox is paused")
 
+// ErrGPUCheck means a container's GPU check failed because it does not see the
+// GPUs it was given, or its GPU driver fails. The engine or the driver is at
+// fault, not the request and not the daemon. The caller keeps its earlier
+// sandbox when this happens during a reset or a wake.
+var ErrGPUCheck = errors.New("GPU check failed")
+
 // ErrStopping means the daemon is stopping. It ends the terminal sessions
 // it has, so it takes no new one: the client of one would get a connection
 // that the daemon ends in the same moment.
@@ -1336,7 +1342,7 @@ func (m *Manager) boot(ctx context.Context, rec *record, b bootSpec) (launch, er
 		if l.verified, err = m.checkGPUs(ctx, l.containerID, l.gpus); err != nil {
 			// The next sandbox gets another device first, if there is one.
 			m.cfg.GPUs.Distrust(uuids...)
-			return fail(err)
+			return fail(fmt.Errorf("%w: %w", ErrGPUCheck, err))
 		}
 		if l.verified {
 			m.cfg.GPUs.Trust(uuids...)

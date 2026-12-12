@@ -132,6 +132,49 @@ func TestSuspendedSandboxesOverTheAPI(t *testing.T) {
 	c.want(http.StatusNotFound, "GET", ep, nil)
 }
 
+func TestGPUCheckFailedOnWakeKeepsSandboxSuspended(t *testing.T) {
+	ctx := context.Background()
+	alloc, err := gpu.NewAllocator(ctx, prober{{Index: 0, UUID: "GPU-a", Name: "NVIDIA A100", MemoryMB: 40960}}, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var ahead atomic.Int64
+	start := time.Now()
+	eng := enginetest.New("ubuntu:24.04")
+	mgr, err := sandbox.New(ctx, sandbox.Config{
+		Engine:    eng,
+		GPUs:      alloc,
+		Helper:    func(string) ([]byte, error) { return []byte("helper"), nil },
+		StatePath: filepath.Join(t.TempDir(), "state.json"),
+		Now:       func() time.Time { return start.Add(time.Duration(ahead.Load())) },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := &Server{Manager: mgr, GPUs: alloc, Key: testKey}
+	ts := httptest.NewServer(srv.Handler())
+	t.Cleanup(ts.Close)
+	c := &client{t: t, base: ts.URL, key: testKey, eng: eng, srv: srv}
+	sb := c.create(`{"gpu": 1, "suspend_after_seconds": 10, "timeout_seconds": 0}`)
+	ahead.Add(int64(10 * time.Second))
+	if got := mgr.Reclaim(ctx); len(got) != 1 || got[0] != sb.ID {
+		t.Fatalf("suspend the sandbox before wake: %v", got)
+	}
+	if got := sandboxFrom(t, c.want(http.StatusOK, "GET", "/v1/sandboxes/"+sb.ID, nil)); got.State != sandbox.StateSuspended {
+		t.Fatalf("before wake: %+v", got)
+	}
+
+	c.eng.GPUsSeen = func(string) string { return "ERR Failed to initialize NVML" }
+	status, out := c.do("POST", "/v1/sandboxes/"+sb.ID+"/exec", map[string]any{"cmd": "true"})
+	if status != http.StatusBadGateway || errCode(t, out) != "gpu_check_failed" {
+		t.Fatalf("a failed GPU check while waking: %d %s", status, out)
+	}
+	got := sandboxFrom(t, c.want(http.StatusOK, "GET", "/v1/sandboxes/"+sb.ID, nil))
+	if got.ID != sb.ID || got.State != sandbox.StateSuspended {
+		t.Fatalf("after the failed wake, sandbox should stay suspended: %+v", got)
+	}
+}
+
 // A suspended sandbox whose volume is gone cannot come back. That is said
 // as a conflict about the sandbox, not as "not found": a caller asking
 // whether a file exists must not read it as "no such file".
