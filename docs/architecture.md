@@ -624,7 +624,9 @@ Source: `Manager.Fork` in [internal/sandbox/snapshot.go](../internal/sandbox/sna
 1. The client sends `POST /v1/sandboxes/{id}/fork` with a count. `Server.fork` calls `Manager.Fork`.
 2. `Fork` refuses a count that is not from 1 to `MaxFork`.
 3. `Fork` builds one `CreateRequest` from the record: CPUs, memory, network, metadata and the same volumes.
-4. If the request does not give a GPU count, each copy gets the same number of GPUs as the original.
+4. If the request has no `gpu` field, each copy gets the original GPU request.
+   It keeps the same count, model and minimum memory.
+   A record without a GPU request gets the count only.
 5. `Fork` calls `snapshot` with `temporary` set. The new snapshot record starts with one user in `refs`: the fork.
 6. `Fork` puts the snapshot ID in `Manager.forks`.
 7. `Fork` calls `Manager.Create` for each copy, with a maximum of `forkParallel` at one time.

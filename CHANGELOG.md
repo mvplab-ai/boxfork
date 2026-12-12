@@ -10,6 +10,8 @@ To upgrade a machine, run the install command again. [docs/self-hosting.md](docs
 
 ### Changed
 
+- A fork keeps the model and minimum memory of the original GPU request. A count
+  without a model or memory requirement for `gpu` asks for any free GPU.
 - A failed GPU check answers with 502 `gpu_check_failed`. No sandbox remains after
   a create or fork. A failed reset keeps the sandbox as it was; a failed wake
   leaves it suspended with its files. `run_steps` gives the error to its caller

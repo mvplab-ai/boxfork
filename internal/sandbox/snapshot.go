@@ -615,7 +615,14 @@ func (m *Manager) Fork(ctx context.Context, id string, req ForkRequest) (Fork, e
 	}
 	inherited := req.GPU == nil && rec.wantsGPUs() > 0
 	if inherited {
-		base.GPU = &gpu.Request{Count: rec.wantsGPUs()}
+		// The model and minimum memory of the original request come with the
+		// count. A record without a GPU request keeps only the count.
+		g := gpu.Request{Count: rec.wantsGPUs()}
+		if rec.Want != nil {
+			g = *rec.Want
+			g.Count = rec.wantsGPUs()
+		}
+		base.GPU = &g
 	}
 	// A copy is suspended when idle as its original is. An original without
 	// GPUs had no say in the matter of GPUs, though: a copy that is given
@@ -705,7 +712,7 @@ func (m *Manager) Fork(ctx context.Context, id string, req ForkRequest) (Fork, e
 	}
 	var noGPU *gpu.ErrUnavailable
 	if inherited && errors.As(failed, &noGPU) {
-		return Fork{}, &gpu.ErrUnavailable{Reason: noGPU.Reason + "; each copy of a GPU sandbox needs a GPU of its own, or fork with gpu set to 0 for copies without one"}
+		return Fork{}, &gpu.ErrUnavailable{Reason: noGPU.Reason + "; copies inherit the model and minimum memory of the original GPU request; set gpu to a count without a model or memory requirement to use any free GPU, or set gpu to 0 for copies without a GPU"}
 	}
 	return Fork{}, failed
 }

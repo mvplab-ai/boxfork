@@ -275,7 +275,7 @@ func TestForkIsAllOrNothing(t *testing.T) {
 		sb := mustCreate(t, e.m, oneGPU)
 		// Each copy of a GPU sandbox needs a GPU; one is free, two are asked for.
 		_, err := e.m.Fork(ctx, sb.ID, ForkRequest{Count: 2})
-		if !errors.As(err, &unavailable) || !strings.Contains(unavailable.Reason, "gpu set to 0") {
+		if !errors.As(err, &unavailable) || !strings.Contains(unavailable.Reason, "set gpu to 0 for copies without a GPU") {
 			t.Fatalf("fork: %v", err)
 		}
 		if n := len(e.m.List()); n != 1 {
@@ -1036,4 +1036,126 @@ func TestCheckSnapshots(t *testing.T) {
 			clean(t, e, 0)
 		}
 	})
+}
+
+// A record without a GPU request gives its copy the count only.
+// The test removes the request from the state file to make this record.
+func TestForkOfARecordWithoutAGPURequestKeepsTheCount(t *testing.T) {
+	ctx := context.Background()
+	e := setup(t, 0, nil)
+	alloc, err := gpu.NewAllocator(ctx, prober{
+		{Index: 0, UUID: "GPU-a", Name: "NVIDIA A100", MemoryMB: 40960},
+		{Index: 1, UUID: "GPU-b", Name: "NVIDIA T4", MemoryMB: 16384},
+	}, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg := e.cfg
+	cfg.GPUs = alloc
+	if e.m, err = New(ctx, cfg); err != nil {
+		t.Fatal(err)
+	}
+	sb := mustCreate(t, e.m, CreateRequest{GPU: &gpu.Request{Count: 1, Model: "A100", MinMemoryMB: 16384}})
+	if len(sb.GPUs) != 1 || sb.GPUs[0].UUID != "GPU-a" {
+		t.Fatalf("original GPUs: %+v", sb.GPUs)
+	}
+	// Remove the request to model a state file without a GPU request.
+	b, err := os.ReadFile(cfg.StatePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var st map[string]any
+	if err := json.Unmarshal(b, &st); err != nil {
+		t.Fatal(err)
+	}
+	boxes, _ := st["sandboxes"].([]any)
+	for _, s := range boxes {
+		if rec, ok := s.(map[string]any); ok {
+			delete(rec, "gpu_request")
+		}
+	}
+	if b, err = json.Marshal(st); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(cfg.StatePath, b, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if e.m, err = New(ctx, cfg); err != nil {
+		t.Fatal(err)
+	}
+	fork, err := e.m.Fork(ctx, sb.ID, ForkRequest{Count: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range fork.Sandboxes {
+		if len(c.GPUs) != 1 || c.GPUs[0].UUID != "GPU-b" {
+			t.Fatalf("copy has GPUs %+v, want the count only: GPU-b", c.GPUs)
+		}
+	}
+}
+
+func TestForkExplainsAnUnavailableInheritedGPURequest(t *testing.T) {
+	ctx := context.Background()
+	e := setup(t, 0, nil)
+	alloc, err := gpu.NewAllocator(ctx, prober{
+		{Index: 0, UUID: "GPU-a", Name: "NVIDIA A100", MemoryMB: 40960},
+		{Index: 1, UUID: "GPU-b", Name: "NVIDIA T4", MemoryMB: 16384},
+	}, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg := e.cfg
+	cfg.GPUs = alloc
+	if e.m, err = New(ctx, cfg); err != nil {
+		t.Fatal(err)
+	}
+	sb := mustCreate(t, e.m, CreateRequest{GPU: &gpu.Request{Count: 1, Model: "A100", MinMemoryMB: 16384}})
+	if len(sb.GPUs) != 1 || sb.GPUs[0].UUID != "GPU-a" {
+		t.Fatalf("original GPUs: %+v", sb.GPUs)
+	}
+	_, err = e.m.Fork(ctx, sb.ID, ForkRequest{Count: 1})
+	if err == nil {
+		t.Fatal("fork succeeded with only a free GPU that did not match the original request")
+	}
+	if !strings.Contains(err.Error(), "copies inherit the model and minimum memory of the original GPU request") ||
+		!strings.Contains(err.Error(), "set gpu to a count without a model or memory requirement to use any free GPU") {
+		t.Fatalf("fork error %q does not explain the inherited request and override", err)
+	}
+}
+
+// A copy asks for the model and minimum memory of its original, not only
+// for the count: the lowest free GPU is a T4 and a small A100.
+func TestForkKeepsGPURequest(t *testing.T) {
+	ctx := context.Background()
+	e := setup(t, 0, nil)
+	alloc, err := gpu.NewAllocator(ctx, prober{
+		{Index: 0, UUID: "GPU-a", Name: "NVIDIA A100", MemoryMB: 40960},
+		{Index: 1, UUID: "GPU-b", Name: "NVIDIA T4", MemoryMB: 16384},
+		{Index: 2, UUID: "GPU-c", Name: "NVIDIA A100", MemoryMB: 8192},
+		{Index: 3, UUID: "GPU-d", Name: "NVIDIA A100", MemoryMB: 40960},
+	}, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg := e.cfg
+	cfg.GPUs = alloc
+	if e.m, err = New(ctx, cfg); err != nil {
+		t.Fatal(err)
+	}
+	sb := mustCreate(t, e.m, CreateRequest{GPU: &gpu.Request{Count: 1, Model: "A100", MinMemoryMB: 16384}})
+	if len(sb.GPUs) != 1 || sb.GPUs[0].UUID != "GPU-a" {
+		t.Fatalf("original GPUs: %+v", sb.GPUs)
+	}
+	fork, err := e.m.Fork(ctx, sb.ID, ForkRequest{Count: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range fork.Sandboxes {
+		if len(c.GPUs) != 1 {
+			t.Fatalf("copy has %d GPUs, want 1", len(c.GPUs))
+		}
+		if g := c.GPUs[0]; !strings.Contains(strings.ToLower(g.Name), "a100") || g.MemoryMB < 16384 {
+			t.Fatalf("copy has GPU %s (%s, %d MB); want an A100 with at least 16384 MB", g.UUID, g.Name, g.MemoryMB)
+		}
+	}
 }
