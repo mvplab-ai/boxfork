@@ -528,7 +528,7 @@ The session sandbox gets these arguments:
 
 | Argument | Value |
 |---|---|
-| `timeout_seconds` | The idle time. |
+| `timeout_seconds` | The idle time, up to the limit that the host reports. |
 | `image` | The value of `--image`. Absent when you do not give `--image`. |
 | `gpu` | The value of `--gpu`. Absent when `--gpu` is 0 or less. |
 | `metadata` | `boxfork.session` with the session name, and `boxfork.session_sandbox` with `true`. |
@@ -572,7 +572,7 @@ The session controls the timeout of these sandboxes, the managed sandboxes:
 - each sandbox that the agent creates with `sandbox_create` without `timeout_seconds`
 - each fork that the agent makes with `sandbox_fork` without `timeout_seconds`
 
-For `sandbox_create` and `sandbox_fork` without `timeout_seconds`, the session adds `timeout_seconds` with the idle time.
+For `sandbox_create` and `sandbox_fork` without `timeout_seconds`, the session adds `timeout_seconds` with the idle time, up to the limit that the host reports.
 A sandbox that the agent creates with `timeout_seconds` keeps that timeout. The session does not change it.
 That sandbox is still a sandbox of the session. It counts for the limit, and the session kills it at the end.
 
@@ -583,7 +583,12 @@ The session changes the timeout of a managed sandbox with `POST /v1/sandboxes/{i
 - While a `sandbox_exec` call runs in the sandbox, each new timeout includes the 1800 seconds.
 - When no `sandbox_exec` call runs in the sandbox, the next timeout is the idle time again.
 
-Thus a managed sandbox does not expire while a `sandbox_exec` call runs in it.
+The MCP server reads `max_timeout_seconds` from [`GET /v1/info`](http-api.md#get-v1info) when a tool call sets a managed lifetime.
+When the host reports a limit, the session uses the smaller of the calculated timeout and that limit.
+This rule applies when the session creates a managed sandbox and when it sets a new timeout.
+If a foreground command has a time limit longer than the host limit, the tool result warns that the sandbox can end first.
+If the host does not report its limit, the session uses its calculated timeout.
+
 The session does not change the timeout of a sandbox that is not of the session.
 If the daemon refuses a new timeout, the session ignores the error. The session finds a sandbox that is gone at its next use.
 
@@ -598,12 +603,14 @@ sequenceDiagram
     participant M as boxfork mcp
     participant D as Daemon
     A->>M: tools/call sandbox_exec without sandbox_id
-    M->>D: POST /v1/tools/sandbox_create with timeout_seconds = idle time
+    M->>D: GET /v1/info
+    D-->>M: host information
+    M->>D: POST /v1/tools/sandbox_create with idle time up to host limit
     D-->>M: result with created = [id]
-    M->>D: POST /v1/sandboxes/{id}/timeout with idle time + 1800 s
+    M->>D: POST /v1/sandboxes/{id}/timeout with idle time + 1800 s, up to host limit
     M->>D: POST /v1/tools/sandbox_exec with sandbox_id = id
     D-->>M: result
-    M->>D: POST /v1/sandboxes/{id}/timeout with idle time
+    M->>D: POST /v1/sandboxes/{id}/timeout with idle time up to host limit
     M-->>A: result text after the note about the new sandbox
 ```
 
@@ -1350,10 +1357,8 @@ stdout:
 - The MCP server gives the tools of its own program, and the daemon does the calls. Use the same version of boxfork for both.
 - If `boxfork mcp` gets `SIGKILL`, or the machine stops, the session cannot kill its sandboxes. They stay until their timeouts end.
 - A sandbox that the agent created with `timeout_seconds: 0` has no timeout. If the session cannot kill it, it stays until a person kills it.
-- If `--max-timeout` of the daemon is smaller than the idle time, the daemon refuses the session sandbox. Then each call without `sandbox_id` fails.
-- In that case, the daemon also refuses each `sandbox_create` and `sandbox_fork` of the session without `timeout_seconds`.
-- If `--max-timeout` is smaller than the idle time plus 1800 seconds, the daemon refuses the longer timeout during a `sandbox_exec` call. The session ignores the refusal.
-- In that case, a command that runs longer than the idle time can lose its sandbox.
+- An older daemon does not report its maximum timeout. If its limit is less than a timeout the session asks for, it can refuse the request.
+- A foreground command whose time limit is greater than the host limit can lose its sandbox before the command ends.
 
 ## Not proven
 

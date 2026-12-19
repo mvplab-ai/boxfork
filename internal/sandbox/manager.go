@@ -1047,6 +1047,9 @@ func (m *Manager) CheckNetwork(ctx context.Context) (isolated bool, err error) {
 // Isolation reports what sandboxes on this host are isolated by.
 func (m *Manager) Isolation() string { return m.cfg.Isolation }
 
+// MaxTimeout is the longest sandbox lifetime the host permits; zero means no limit.
+func (m *Manager) MaxTimeout() time.Duration { return m.cfg.MaxTimeout }
+
 func newID() string { return randID("sbx_") }
 
 func randID(prefix string) string {

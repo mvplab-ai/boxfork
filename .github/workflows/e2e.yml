@@ -94,6 +94,28 @@ jobs:
           BOXFORK_API_KEY="$(sudo cat /var/lib/boxfork/api-key)" BOXFORK_URL="$URL" \
             python3 -I scripts/proof/mcp_e2e.py 2>&1 | tee "$LOGS/mcp.log"
 
+      - name: "MCP over stdio with a 10-minute host limit"
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        run: |
+          settings=/etc/boxfork/boxfork.env
+          set -o pipefail
+          saved=$(mktemp)
+          sudo cp "$settings" "$saved"
+          export BOXFORK_API_KEY="$(sudo cat /var/lib/boxfork/api-key)" BOXFORK_URL="$URL"
+          ready() {
+            curl -fsS --retry 10 --retry-connrefused --retry-delay 1 \
+              -H "Authorization: Bearer $BOXFORK_API_KEY" "$URL/v1/info" >/dev/null
+          }
+          restore() {
+            sudo cp "$saved" "$settings" && rm "$saved" && sudo systemctl restart boxfork && ready
+          }
+          trap restore EXIT
+          sudo sed -i '/^BOXFORK_EXTRA_ARGS=/s/$/ --max-timeout 10m/' "$settings"
+          sudo systemctl restart boxfork
+          ready
+          python3 -I scripts/proof/mcp_e2e.py 2>&1 | tee "$LOGS/mcp-limited.log"
+          grep -Fq 'PASS  a command beyond the host lifetime gives a warning and its output' "$LOGS/mcp-limited.log"
+
       - name: "tool kit with a scripted model (scripts/proof/toolkit_e2e.py)"
         if: ${{ !cancelled() && steps.install.outcome == 'success' }}
         run: |

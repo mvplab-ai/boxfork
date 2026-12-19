@@ -82,9 +82,9 @@ const (
 	modelChars = 12000
 	// captureBytes is the most of one output stream that is kept at all.
 	captureBytes = 2 << 20
-	// defaultExec and maxExec bound how long a command may hold a call open.
-	defaultExec = 2 * time.Minute
-	maxExec     = 30 * time.Minute
+	// DefaultExecTimeout and maxExec bound how long a command may hold a call open.
+	DefaultExecTimeout = 2 * time.Minute
+	maxExec            = 30 * time.Minute
 	// readBytes is the most of a file handed to a model unless it asks.
 	readBytes    = 256 << 10
 	maxReadBytes = 4 << 20
@@ -148,7 +148,7 @@ var list = []Tool{
 			"sandbox_id":      prop("string", sandboxIDDesc),
 			"command":         prop("string", "The shell command to run."),
 			"cwd":             prop("string", "Directory to run it in. It must exist."),
-			"timeout_seconds": prop("number", fmt.Sprintf("Kill the command after this long. Default %d, at most %d.", int(defaultExec.Seconds()), int(maxExec.Seconds()))),
+			"timeout_seconds": prop("number", fmt.Sprintf("Kill the command after this long. Default %d, at most %d.", int(DefaultExecTimeout.Seconds()), int(maxExec.Seconds()))),
 			"background":      prop("boolean", "Start the command and return at once, with its process id and the path of the log file its output goes to."),
 		}),
 	},
@@ -543,7 +543,7 @@ func (k *Kit) exec(ctx context.Context, args json.RawMessage) Result {
 	if a.Background {
 		return k.background(ctx, a.SandboxID, a.Command, a.Cwd)
 	}
-	timeout := defaultExec
+	timeout := DefaultExecTimeout
 	if a.TimeoutSeconds != nil {
 		timeout = seconds(*a.TimeoutSeconds)
 		if timeout <= 0 || timeout > maxExec {

@@ -1091,6 +1091,9 @@ func (s *Server) info(w http.ResponseWriter, r *http.Request) {
 		if out.Isolation != sandbox.IsolationContainer {
 			out.Isolation = i.Isolation
 		}
+		if i.MaxTimeoutSeconds > 0 && (out.MaxTimeoutSeconds == 0 || i.MaxTimeoutSeconds < out.MaxTimeoutSeconds) {
+			out.MaxTimeoutSeconds = i.MaxTimeoutSeconds
+		}
 		out.NetworkIsolated = out.NetworkIsolated && i.NetworkIsolated
 		out.MetadataBlocked = out.MetadataBlocked && i.MetadataBlocked
 		out.Snapshots = out.Snapshots && i.Snapshots

@@ -27,8 +27,11 @@ import (
 
 // Info describes the daemon to its clients.
 type Info struct {
-	Version   string `json:"version"`
-	Isolation string `json:"isolation"`
+	// MaxTimeoutSeconds is the longest sandbox lifetime the daemon permits.
+	// Zero means no limit. Older daemons do not send the field.
+	MaxTimeoutSeconds float64 `json:"max_timeout_seconds,omitempty"`
+	Version           string  `json:"version"`
+	Isolation         string  `json:"isolation"`
 	// NetworkIsolated is whether the engine blocks traffic between sandboxes
 	// that have networking on.
 	NetworkIsolated bool `json:"network_isolated"`
@@ -835,6 +838,7 @@ func (s *Server) deleteVolume(w http.ResponseWriter, r *http.Request) error {
 
 func (s *Server) info(w http.ResponseWriter, _ *http.Request) error {
 	info := s.Info
+	info.MaxTimeoutSeconds = s.Manager.MaxTimeout().Seconds()
 	info.Sandboxes = len(s.Manager.List())
 	if s.MetadataBlocked != nil {
 		info.MetadataBlocked = s.MetadataBlocked()

@@ -10,6 +10,10 @@ To upgrade a machine, run the install command again. [docs/self-hosting.md](docs
 
 These changes are planned for release 0.5.1.
 
+### Added
+
+- `GET /v1/info` reports the host lifetime limit in `max_timeout_seconds`.
+
 ### Changed
 
 - `boxfork exec` now exits with 128 plus the number of the signal that ended the command.
@@ -18,6 +22,8 @@ These changes are planned for release 0.5.1.
   The words `the command was ended by signal` stay on the standard error output.
 
 ### Fixed
+
+- `boxfork mcp` can start a managed session on a host whose `--max-timeout` is below 30 minutes ([#48](https://github.com/mvplab-ai/boxfork/issues/48)).
 
 - A default volume made by `--volume` at a daemon's start now gets its nonempty `boxfork.daemon` mark.
   Before, `New` made the volume before it read the mark. A second daemon then treated it as unmarked and permitted its deletion.

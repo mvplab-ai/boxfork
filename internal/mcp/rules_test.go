@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"boxfork/internal/api"
 	"boxfork/internal/apitest"
 	"boxfork/internal/client"
 	"boxfork/internal/mcp"
@@ -262,6 +263,7 @@ type backend struct {
 	err error
 }
 
+func (b backend) Info(context.Context) (api.Info, error) { return api.Info{}, b.err }
 func (b backend) CallTool(context.Context, string, json.RawMessage) (tools.Result, error) {
 	return tools.Result{}, b.err
 }

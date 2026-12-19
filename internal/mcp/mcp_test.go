@@ -13,6 +13,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"testing"
 	"time"
@@ -364,6 +365,108 @@ func TestTheOwnSandboxFollowsTheSessionsSettings(t *testing.T) {
 	sb := a.d.Manager.List()[0]
 	if sb.Image != "python:3.12" || len(sb.GPUs) != 1 {
 		t.Fatalf("the session's sandbox is %+v", sb)
+	}
+}
+
+type observedTimeouts struct {
+	mcp.Backend
+	updates chan time.Duration
+}
+
+func (b observedTimeouts) SetTimeout(ctx context.Context, id string, d time.Duration) (sandbox.Sandbox, error) {
+	b.updates <- d
+	return b.Backend.SetTimeout(ctx, id, d)
+}
+
+func TestManagedSandboxHostTimeout(t *testing.T) {
+	dir := t.TempDir()
+	d, err := apitest.NewLimited(dir, 1, 10*time.Minute)
+	if err != nil {
+		t.Fatal(err)
+	}
+	updates := make(chan time.Duration, 32)
+	a := join(t, d, dir, func(s *mcp.Session) {
+		s.Idle = 0
+		s.Backend = observedTimeouts{s.Backend, updates}
+	})
+	short := a.ok("sandbox_exec", obj{"command": "echo ready"})
+	if !strings.Contains(short, "ready") || strings.Contains(short, "may end") {
+		t.Fatalf("short command: %s", short)
+	}
+	for _, phase := range []string{"before", "after"} {
+		select {
+		case ttl := <-updates:
+			if ttl != 10*time.Minute {
+				t.Fatalf("%s command: requested lifetime %s", phase, ttl)
+			}
+		default:
+			t.Fatalf("no lifetime update %s command", phase)
+		}
+	}
+	id := a.sandboxes()[0]
+	sb, err := d.Manager.Get(id)
+	if err != nil || sb.ExpiresAt == nil {
+		t.Fatalf("session sandbox: %+v, %v", sb, err)
+	}
+	if left := time.Until(*sb.ExpiresAt); left <= 10*time.Minute-5*time.Second || left > 10*time.Minute {
+		t.Fatalf("session sandbox expires in %s", left)
+	}
+	long := a.ok("sandbox_exec", obj{"command": "echo done", "timeout_seconds": 601})
+	if !strings.Contains(long, "done") || !strings.Contains(long, "may end") || !strings.Contains(long, "10m0s") {
+		t.Fatalf("command beyond the host limit: %s", long)
+	}
+	if equal := a.ok("sandbox_exec", obj{"command": "true", "timeout_seconds": 600}); strings.Contains(equal, "may end") {
+		t.Fatalf("command at the host limit: %s", equal)
+	}
+	a.ok("sandbox_create", obj{})
+	a.ok("sandbox_fork", obj{"sandbox_id": id})
+	if _, isErr := a.tool("sandbox_create", obj{"timeout_seconds": 601}); !isErr {
+		t.Fatal("the session changed a timeout chosen by the agent")
+	}
+}
+
+func TestManagedLifetimeReadsCurrentHostInfo(t *testing.T) {
+	dir := t.TempDir()
+	d, err := apitest.New(dir, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// A control service can report a different limit as its clusters change.
+	var limit atomic.Int64
+	var reads atomic.Int32
+	h := d.Server.Handler()
+	a := joinVia(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/v1/info" {
+			h.ServeHTTP(w, r)
+			return
+		}
+		reads.Add(1)
+		if cap := limit.Load(); cap > 0 {
+			json.NewEncoder(w).Encode(obj{"max_timeout_seconds": cap})
+		} else {
+			http.Error(w, "host info unavailable", http.StatusServiceUnavailable)
+		}
+	}), d, dir, nil)
+
+	a.ok("gpu_list", obj{})
+	chosen := made(t, a.ok("sandbox_create", obj{"timeout_seconds": 600}))
+	a.ok("sandbox_exec", obj{"sandbox_id": chosen, "command": "true"})
+	a.ok("sandbox_kill", obj{"sandbox_id": chosen})
+	if reads.Load() != 0 {
+		t.Fatal("a call that sets no managed lifetime asked for the host limit")
+	}
+	a.ok("sandbox_exec", obj{"command": "echo ready"}) // unavailable info does not block the tool
+	limit.Store(60)
+	text := a.ok("sandbox_exec", obj{"command": "echo ready"}) // default command time is two minutes
+	if !strings.Contains(text, "may end") || !strings.Contains(text, "1m0s") {
+		t.Fatalf("command with a new host limit: %s", text)
+	}
+	limit.Store(600)
+	if text = a.ok("sandbox_exec", obj{"command": "true"}); strings.Contains(text, "may end") {
+		t.Fatalf("command with the higher host limit: %s", text)
+	}
+	if reads.Load() != 3 {
+		t.Fatalf("%d info requests for three managed calls", reads.Load())
 	}
 }
 

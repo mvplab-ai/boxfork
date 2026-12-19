@@ -63,6 +63,7 @@ func Like041(h http.Handler) http.Handler {
 				return
 			}
 			delete(info, "allow_trusted")
+			delete(info, "max_timeout_seconds")
 			w.Header().Set("Content-Type", "application/json")
 			json.NewEncoder(w).Encode(info)
 		case r.Method == http.MethodPost && strings.HasPrefix(r.URL.Path, "/v1/tools/"):

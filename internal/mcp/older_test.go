@@ -7,6 +7,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"boxfork/internal/apitest"
 	"boxfork/internal/mcp"
@@ -96,6 +97,19 @@ func TestASessionOnADaemonOf041(t *testing.T) {
 
 // Against a daemon of this build the session marks what it makes, says
 // nothing, and a session with a name leaves its sandboxes at its end.
+func TestSessionWithoutReportedLifetime(t *testing.T) {
+	dir := t.TempDir()
+	d, err := apitest.NewLimited(dir, 1, 10*time.Minute)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a := joinVia(t, apitest.Like041(d.Server.Handler()), d, dir, nil)
+	text := a.ok("sandbox_exec", obj{"command": "echo done", "timeout_seconds": 601})
+	if !strings.Contains(text, "done") || strings.Contains(text, "may end") {
+		t.Fatalf("command on the older daemon: %s", text)
+	}
+}
+
 func TestADaemonOfThisBuildGetsTheMark(t *testing.T) {
 	dir := t.TempDir()
 	d, err := apitest.New(dir, 0)

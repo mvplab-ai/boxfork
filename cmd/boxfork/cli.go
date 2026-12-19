@@ -17,6 +17,7 @@ import (
 	"text/tabwriter"
 	"time"
 
+	"boxfork/internal/api"
 	"boxfork/internal/client"
 	"boxfork/internal/mcp"
 	"boxfork/internal/sandbox"
@@ -1133,6 +1134,7 @@ func runMCP(args []string) error {
 // API key: every call fails with the reason.
 type unready struct{ err error }
 
+func (u unready) Info(context.Context) (api.Info, error) { return api.Info{}, u.err }
 func (u unready) CallTool(context.Context, string, json.RawMessage) (tools.Result, error) {
 	return tools.Result{}, u.err
 }

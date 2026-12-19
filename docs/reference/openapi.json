@@ -2411,6 +2411,9 @@
       "Info": {
         "type": "object",
         "properties": {
+          "max_timeout_seconds": {
+            "type": "number"
+          },
           "version": {
             "type": "string"
           },

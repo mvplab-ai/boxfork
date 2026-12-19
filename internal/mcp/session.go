@@ -13,12 +13,14 @@ import (
 	"sync"
 	"time"
 
+	"boxfork/internal/api"
 	"boxfork/internal/sandbox"
 	"boxfork/internal/tools"
 )
 
 // Backend is what a session needs from a daemon.
 type Backend interface {
+	Info(context.Context) (api.Info, error)
 	CallTool(ctx context.Context, name string, args json.RawMessage) (tools.Result, error)
 	Get(ctx context.Context, id string) (sandbox.Sandbox, error)
 	List(ctx context.Context) ([]sandbox.Sandbox, error)
@@ -113,6 +115,13 @@ func (s *Session) idle() time.Duration {
 		return s.Idle
 	}
 	return 30 * time.Minute
+}
+
+func capped(d, limit time.Duration) time.Duration {
+	if limit > 0 {
+		return min(d, limit)
+	}
+	return d
 }
 
 // fields reads a call's arguments as an object; nil if they are not one.
@@ -336,7 +345,7 @@ func (s *Session) wanted(ctx context.Context, tool string, args json.RawMessage)
 // ownSandbox returns the session's own sandbox, finding or starting it if
 // there is none, with a note for the agent when it is not the one it had.
 // On failure it returns the result to hand to the agent.
-func (s *Session) ownSandbox(ctx context.Context) (id, note string, failure *tools.Result) {
+func (s *Session) ownSandbox(ctx context.Context, limit func() time.Duration) (id, note string, failure *tools.Result) {
 	s.ownMu.Lock()
 	defer s.ownMu.Unlock()
 	s.mu.Lock()
@@ -367,7 +376,7 @@ func (s *Session) ownSandbox(ctx context.Context) (id, note string, failure *too
 	if full := s.room(ctx, want); full != nil {
 		return "", "", full
 	}
-	args := map[string]any{"timeout_seconds": s.idle().Seconds()}
+	args := map[string]any{"timeout_seconds": capped(s.idle(), limit()).Seconds()}
 	if s.Image != "" {
 		args["image"] = s.Image
 	}
@@ -414,10 +423,20 @@ func (s *Session) Call(ctx context.Context, name string, args json.RawMessage) (
 	if refusal := s.guard(ctx, name, f); refusal != nil {
 		return *refusal, nil
 	}
+	// Look up the limit only if this call sets a managed lifetime. A later
+	// call may reach a restarted daemon or a different set of clusters.
+	limit := sync.OnceValue(func() time.Duration {
+		info, err := s.Backend.Info(ctx)
+		if err != nil {
+			// The daemon still enforces its limit when the session cannot read it.
+			return 0
+		}
+		return time.Duration(info.MaxTimeoutSeconds * float64(time.Second))
+	})
 	note := ""
 	own := tools.NeedsSandbox(name, args)
 	if own {
-		id, said, failure := s.ownSandbox(ctx)
+		id, said, failure := s.ownSandbox(ctx, limit)
 		if failure != nil {
 			return *failure, nil
 		}
@@ -440,7 +459,7 @@ func (s *Session) Call(ctx context.Context, name string, args json.RawMessage) (
 				return *full, nil
 			}
 			if _, chosen := f["timeout_seconds"]; !chosen {
-				args, looked = with(args, "timeout_seconds", s.idle().Seconds()), true
+				args, looked = with(args, "timeout_seconds", capped(s.idle(), limit()).Seconds()), true
 			}
 		}
 		// A copy of the session's own sandbox is not the session's own
@@ -450,8 +469,13 @@ func (s *Session) Call(ctx context.Context, name string, args json.RawMessage) (
 		}
 	}
 	call := func() (tools.Result, error) {
-		defer s.hold(ctx, name, args)()
-		return s.Backend.CallTool(ctx, name, args)
+		done, warning := s.hold(ctx, name, args, limit)
+		defer done()
+		res, err := s.Backend.CallTool(ctx, name, args)
+		if warning != "" {
+			res.Text = warning + "\n\n" + res.Text
+		}
+		return res, err
 	}
 
 	res, err := call()
@@ -464,7 +488,7 @@ func (s *Session) Call(ctx context.Context, name string, args json.RawMessage) (
 		// call did nothing, so it is safe to make again in a new one.
 		gone := used(args)
 		s.track(tools.Result{Removed: []string{gone}}, false, claim{})
-		id, _, failure := s.ownSandbox(ctx)
+		id, _, failure := s.ownSandbox(ctx, limit)
 		if failure != nil {
 			s.track(tools.Result{}, false, want)
 			return *failure, nil
@@ -492,7 +516,7 @@ func (s *Session) Call(ctx context.Context, name string, args json.RawMessage) (
 			res = s.hideOthers(ctx, res)
 		}
 	}
-	s.touch(ctx, used(args))
+	s.touch(ctx, used(args), limit)
 	if note != "" {
 		res.Text = note + "\n\n" + res.Text
 	}
@@ -521,31 +545,43 @@ var longest = func() time.Duration {
 // can take, until the returned function is called. A sandbox's expiry is
 // otherwise only pushed back when a call returns, so a command longer than
 // what was left would lose its sandbox half-way.
-func (s *Session) hold(ctx context.Context, name string, args json.RawMessage) (done func()) {
+func (s *Session) hold(ctx context.Context, name string, args json.RawMessage, limit func() time.Duration) (done func(), warning string) {
 	id := used(args)
 	if t, ok := tools.Find(name); !ok || t.LongestSeconds <= 0 || id == "" {
-		return func() {}
+		return func() {}, ""
 	}
 	s.mu.Lock()
 	if s.long == nil {
 		s.long = map[string]int{}
 	}
 	s.long[id]++
+	looked := s.started[id].looked
 	s.mu.Unlock()
-	s.touch(ctx, id)
+	s.touch(ctx, id, limit)
+	if looked && name == "sandbox_exec" {
+		hostLimit := limit()
+		var a struct {
+			TimeoutSeconds float64 `json:"timeout_seconds"`
+			Background     bool    `json:"background"`
+		}
+		a.TimeoutSeconds = tools.DefaultExecTimeout.Seconds()
+		if json.Unmarshal(args, &a) == nil && !a.Background && hostLimit > 0 && a.TimeoutSeconds > hostLimit.Seconds() && a.TimeoutSeconds <= longest.Seconds() {
+			warning = fmt.Sprintf("The host limits the sandbox lifetime to %s. The sandbox may end before the command reaches its time limit.", hostLimit)
+		}
+	}
 	return func() {
 		s.mu.Lock()
 		if s.long[id]--; s.long[id] <= 0 {
 			delete(s.long, id)
 		}
 		s.mu.Unlock()
-	}
+	}, warning
 }
 
 // touch pushes back the expiry of a sandbox the session looks after: to the
 // session's idle time from now, and for as long as a call that can take long
 // is under way in it, by that much more.
-func (s *Session) touch(ctx context.Context, id string) {
+func (s *Session) touch(ctx context.Context, id string, limit func() time.Duration) {
 	s.mu.Lock()
 	looked := s.started[id].looked
 	d := s.idle()
@@ -555,7 +591,7 @@ func (s *Session) touch(ctx context.Context, id string) {
 	s.mu.Unlock()
 	if looked {
 		// Best effort: a sandbox that is gone is found out on its next use.
-		s.Backend.SetTimeout(ctx, id, d)
+		s.Backend.SetTimeout(ctx, id, capped(d, limit()))
 	}
 }
 

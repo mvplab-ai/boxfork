@@ -941,6 +941,29 @@ func TestTools(t *testing.T) {
 	}
 }
 
+func TestHostInfoUsesTheSmallestReportedLifetime(t *testing.T) {
+	ctl := startControl(t, t.TempDir(), "", options{})
+	if err := ctl.store.SetToken("c", "tok-c", nil); err != nil {
+		t.Fatal(err)
+	}
+	for _, host := range []struct {
+		name  string
+		limit time.Duration
+	}{{"a", 0}, {"b", time.Hour}, {"c", 10 * time.Minute}} {
+		d, err := apitest.NewLimited(t.TempDir(), 1, host.limit)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(d.Close)
+		joinAgain(t, d, ctl.addr, host.name, "tok-"+host.name, nil)
+		ctl.waitJoined(t, host.name)
+	}
+	info, err := ctl.api.Info(bg)
+	if err != nil || info.MaxTimeoutSeconds != 600 {
+		t.Fatalf("control lifetime: %v, %v", info.MaxTimeoutSeconds, err)
+	}
+}
+
 // A request for a trusted sandbox, or for a pool of them, that the first
 // cluster refuses goes on to a cluster that permits the level; the tool of
 // a model does the same. Cluster a, which does not permit it, is tried

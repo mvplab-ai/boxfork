@@ -932,6 +932,8 @@ export async function gpus(options: ConnectionOptions = {}): Promise<GPU[]> {
 
 /** What the daemon runs on. */
 export interface HostInfo {
+  /** Maximum sandbox lifetime in seconds; absent when no limit was reported. */
+  max_timeout_seconds?: number;
   version: string;
   isolation: string;
   network_isolated: boolean;

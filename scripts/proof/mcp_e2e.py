@@ -124,6 +124,13 @@ def main():
     own = sandbox_ids() - before
     check("the session started one sandbox of its own", len(own) == 1, own)
 
+    status, info = api("GET", "/v1/info")
+    limit = info.get("max_timeout_seconds", 0)
+    if status == 200 and 0 < limit < 1800:
+        text, err = c.tool("sandbox_exec", {"command": "echo done", "timeout_seconds": min(limit + 1, 1800)})
+        check("a command beyond the host lifetime gives a warning and its output",
+              not err and "may end" in text and "done" in text, text)
+
     text, err = c.tool("sandbox_exec", {"command": "exit 3"})
     check("sandbox_exec gives the exit code of a failed command", "exit code: 3" in text, text)
 
