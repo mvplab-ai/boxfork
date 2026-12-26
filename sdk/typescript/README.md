@@ -143,6 +143,14 @@ included, to `maxGPUs` when set, and to its own sandboxes and snapshots
 unless `allSandboxes` is set. With a `session` name, a later toolkit of that
 name takes back what this one left. It carries out no more calls once closed.
 
+The toolkit does not offer the trusted level unless you set
+`allowTrusted: true`. Without it, `sandbox_create` has no `isolation` in its
+schema, and a call that asks for a trusted sandbox gets the code
+`not_permitted`. `sandbox_exec`, `sandbox_write_file`, `sandbox_fork` and
+`sandbox_reset` also refuse a trusted sandbox. This is a guard in the client:
+a model that has the API key can call the daemon directly. On a host with
+`--max-timeout`, the lifetimes that the toolkit sets stay within that limit.
+
 For a model without tool calling, `kit.runCodeBlocks(reply)` runs the fenced
 `python`, `bash`, `sh` and `javascript` blocks in a reply and returns their
 output, or `undefined` if there are none.

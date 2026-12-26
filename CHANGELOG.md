@@ -10,6 +10,18 @@ To upgrade a machine, run the install command again. [docs/self-hosting.md](docs
 
 These changes are planned for release 0.5.1.
 
+Read this item before you upgrade:
+
+- `boxfork mcp` and the tool kits of the SDKs no longer give a model the trusted level, also on a daemon with `--allow-trusted`.
+  If a model must make trusted sandboxes, add `--allow-trusted` to `boxfork mcp`, `allow_trusted=True` to the Python `Toolkit`, or `allowTrusted: true` to the TypeScript `Toolkit`. See "Security".
+
+### Security
+
+- A model that has the tools no longer gets a sandbox without gVisor, unless the person turns the level on in the client ([#217](https://github.com/mvplab-ai/boxfork/issues/217)).
+  Without it, `sandbox_create` has no argument `isolation`, and the client refuses a trusted sandbox before it sends a request.
+  The client also refuses `sandbox_exec`, `sandbox_write_file`, `sandbox_fork` and `sandbox_reset` on a trusted sandbox.
+  This is a rule of the client, not a boundary: a program with the API key can still ask the daemon. A key with fewer rights is part of [#39](https://github.com/mvplab-ai/boxfork/issues/39).
+
 ### Added
 
 - `GET /v1/info` reports the host lifetime limit in `max_timeout_seconds`.
@@ -24,6 +36,8 @@ These changes are planned for release 0.5.1.
 ### Fixed
 
 - `boxfork mcp` can start a managed session on a host whose `--max-timeout` is below 30 minutes ([#48](https://github.com/mvplab-ai/boxfork/issues/48)).
+- The tool kits of the Python SDK and the TypeScript SDK can start their sandbox on such a host with their default settings ([#215](https://github.com/mvplab-ai/boxfork/issues/215)).
+  They keep each lifetime that they set within `max_timeout_seconds`, and warn for a command whose time limit is longer.
 
 - A default volume made by `--volume` at a daemon's start now gets its nonempty `boxfork.daemon` mark.
   Before, `New` made the volume before it read the mark. A second daemon then treated it as unmarked and permitted its deletion.

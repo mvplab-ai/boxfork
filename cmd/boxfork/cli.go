@@ -1054,6 +1054,7 @@ func runMCP(args []string) error {
 	name := fl.String("session", "", "name of the session: its sandboxes carry it, and a later session of that name takes them back (default: $BOXFORK_SESSION, else a new name)")
 	all := fl.Bool("all-sandboxes", false, "let the agent see and use every sandbox and snapshot of the daemon, not only the session's")
 	fl.BoolVar(&opt.keep, "keep", false, "leave the session's sandboxes running when it ends (default: on when the session has a name)")
+	trusted := fl.Bool("allow-trusted", false, "offer the agent trusted sandboxes, which run without gVisor, where the daemon permits them (default: the agent cannot make one, or run code in one or copy one)")
 	if err := fl.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
 			return nil
@@ -1108,7 +1109,7 @@ func runMCP(args []string) error {
 	}
 	session := &mcp.Session{
 		Backend: backend, Image: opt.image, GPU: opt.gpu, Idle: opt.idle, MaxSandboxes: opt.maxSandboxes, MaxGPUs: *maxGPUs,
-		Keep: keep, Name: *name, AllSandboxes: *all, Log: log,
+		Keep: keep, Name: *name, AllSandboxes: *all, AllowTrusted: *trusted, Log: log,
 	}
 	srv := &mcp.Server{Session: session, Version: version, Log: log}
 

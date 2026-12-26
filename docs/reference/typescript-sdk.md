@@ -1120,7 +1120,7 @@ The daemon has the tool definitions. The tool kit gets them from `GET /v1/tools`
 ### `Toolkit`
 
 ```text
-new Toolkit({ url, apiKey, image, gpu = 0, idleTimeout = 1800, maxSandboxes = 16, maxGPUs = 0, keep, session, allSandboxes = false } = {})
+new Toolkit({ url, apiKey, image, gpu = 0, idleTimeout = 1800, maxSandboxes = 16, maxGPUs = 0, keep, session, allSandboxes = false, allowTrusted = false } = {})
 ```
 
 | Option | Type | Default | Meaning |
@@ -1134,8 +1134,9 @@ new Toolkit({ url, apiKey, image, gpu = 0, idleTimeout = 1800, maxSandboxes = 16
 | `keep` | `boolean` | Absent | `true` does not kill the sandboxes at `close()`. When absent, a tool kit with a `session` name on a daemon of 0.5.0 or later keeps them, and each other tool kit kills them. |
 | `session` | `string` | A new name | The session name: 1 to 64 letters, digits, `.`, `_` and `-`. A later tool kit with the same name takes back the sandboxes and snapshots of this one. |
 | `allSandboxes` | `boolean` | `false` | `true` lets the model see and use all sandboxes and snapshots of the daemon. |
+| `allowTrusted` | `boolean` | `false` | `true` gives the model the trusted level, where the daemon permits it. With `false`, the model cannot make a trusted sandbox, and it cannot run code in a trusted sandbox or copy one. See [The isolation of a sandbox](mcp-and-tools.md#the-isolation-of-a-sandbox). |
 
-The options `image`, `gpu`, `idleTimeout`, `maxSandboxes`, `maxGPUs`, `keep`, `session` and `allSandboxes` are also fields of the object.
+The options `image`, `gpu`, `idleTimeout`, `maxSandboxes`, `maxGPUs`, `keep`, `session`, `allSandboxes` and `allowTrusted` are also fields of the object.
 The field `name` is the session name that the tool kit puts on what it makes.
 The rules of a session are those of the Python tool kit. [python-sdk.md](python-sdk.md#toolkit) gives them.
 With `await using kit = new Toolkit()`, the end of the block calls `close()`.

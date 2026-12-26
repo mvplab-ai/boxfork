@@ -2440,7 +2440,8 @@ class TestToolkitOnADaemonOf041(unittest.TestCase):
                 ask()
             self.assertEqual((raised.exception.status, raised.exception.code), (400, "invalid_request"))
             self.assertIn('unknown field "isolation"', str(raised.exception))
-        r = self.kit(session="agent-2").run_tool("sandbox_create", {"isolation": "trusted"})
+        # A toolkit that offers the level sends it, and that daemon refuses it.
+        r = self.kit(session="agent-2", allow_trusted=True).run_tool("sandbox_create", {"isolation": "trusted"})
         self.assertEqual((r.is_error, r.code), (True, "invalid_request"))
         self.assertIn('unknown field "isolation"', r.text)
         self.assertEqual(Sandbox.list(**at), [])
@@ -2464,6 +2465,210 @@ class TestToolkitOnADaemonOfThisBuild(Base):
         self.assertEqual(Sandbox.connect(own).info.metadata, {"boxfork.session": "agent-3", "boxfork.session_sandbox": "true"})
         self.assertEqual(Sandbox.connect(made).info.metadata, {"boxfork.session": "agent-3"})
         self.assertEqual(seen, [])
+
+
+#: What a toolkit without allow_trusted says of a request for another level.
+NO_TRUSTED = ("This session does not offer trusted sandboxes: a trusted sandbox runs without gVisor. "
+              "The person who starts the session turns them on with allow_trusted=True. "
+              "Leave isolation out: the sandbox then has the host's own isolation.")
+
+
+def schema_of(tool, shape):
+    """The name and the input schema of a tool definition in a shape."""
+    if shape == "openai":
+        return tool["function"]["name"], tool["function"]["parameters"]
+    return tool["name"], tool.get("input_schema") or tool.get("parameters")
+
+
+class TestToolkitAndTheTrustedLevel(Base):
+    """The trusted level, which runs without gVisor, is the person's to turn
+    on: a model that has only the tools does not get it, also from a daemon
+    that permits it."""
+
+    def kit(self, **options):
+        kit = Toolkit(**options)
+        self.addCleanup(kit.close)
+        return kit
+
+    def on_the_trusted_server(self):
+        self.addCleanup(self.remove_everything, TRUSTED_URL)
+        self.assertIs(boxfork.host_info(url=TRUSTED_URL)["allow_trusted"], True)
+        return TRUSTED_URL
+
+    def test_the_level_is_offered_only_when_turned_on(self):
+        off, on = self.kit(), self.kit(allow_trusted=True)
+        for shape in ("openai", "openai-responses", "anthropic", "gemini", "raw"):
+            for _ in range(2):  # handing them out changes nothing
+                without = dict(schema_of(t, shape) for t in off.tools(shape))
+                with_it = dict(schema_of(t, shape) for t in on.tools(shape))
+                self.assertNotIn("isolation", without["sandbox_create"]["properties"], shape)
+                self.assertIn("isolation", with_it["sandbox_create"]["properties"], shape)
+                self.assertIn("trusted", json.dumps(with_it["sandbox_create"]["properties"]["isolation"]))
+                # All else is the same.
+                cut = dict(with_it["sandbox_create"],
+                           properties={k: v for k, v in with_it["sandbox_create"]["properties"].items() if k != "isolation"})
+                self.assertEqual(without["sandbox_create"], cut, shape)
+                self.assertEqual({k: v for k, v in without.items() if k != "sandbox_create"},
+                                 {k: v for k, v in with_it.items() if k != "sandbox_create"}, shape)
+
+    def test_a_model_cannot_make_a_trusted_sandbox(self):
+        url = self.on_the_trusted_server()
+        kit = self.kit(url=url)
+        for level in ("trusted", "Trusted", "container", "", None, 1):
+            r = kit.run_tool("sandbox_create", {"isolation": level})
+            self.assertEqual((r.is_error, r.code, r.text), (True, "not_permitted", NO_TRUSTED), level)
+        r = kit.run_tool_call({"id": "c1", "function": {"name": "sandbox_create", "arguments": '{"isolation": "trusted"}'}})
+        self.assertEqual((r.code, r.text, r.call_id), ("not_permitted", NO_TRUSTED, "c1"))
+        self.assertEqual(Sandbox.list(url=url), [])
+        # gVisor is asked of the daemon as before. This one has none.
+        r = kit.run_tool("sandbox_create", {"isolation": "gvisor"})
+        self.assertNotEqual(r.code, "not_permitted", r.text)
+        self.assertEqual(Sandbox.list(url=url), [])
+
+        # The refusal comes before any request that could start a sandbox.
+        proxy = Listener(self, 200, body=b'{"text": "made", "created": ["sbx_x"]}')
+        far = Toolkit(url=proxy.url, api_key="abx_some_key_0000000000000")
+        far._raw = kit.tools("raw")
+        self.assertEqual(far.run_tool("sandbox_create", {"isolation": "trusted"}).code, "not_permitted")
+        self.assertEqual(proxy.heard, [])
+
+        # Turned on, the request goes to the daemon as before.
+        made = self.kit(url=url, allow_trusted=True).run_tool("sandbox_create", {"isolation": "trusted"})
+        self.assertFalse(made.is_error, made.text)
+        self.assertEqual([(s.id, s.isolation) for s in Sandbox.list(url=url)], [(made.data["id"], "trusted")])
+
+    def test_a_trusted_sandbox_that_a_person_made(self):
+        url = self.on_the_trusted_server()
+        f = path("trusted.txt")
+        trusted = Sandbox.create(isolation="trusted", url=url)
+        trusted.run(f"echo person > {f}", check=True)
+        snap = trusted.snapshot()
+        plain = Sandbox.create(url=url)
+        kit = self.kit(url=url, all_sandboxes=True)
+        said = (f"Sandbox {trusted.id} is a trusted sandbox, which runs without gVisor, and this session does not run "
+                "code in it or copy it. The person who starts the session permits that with allow_trusted=True.")
+        for name, args in (("sandbox_exec", {"sandbox_id": trusted.id, "command": f"echo model > {f}"}),
+                           ("sandbox_write_file", {"sandbox_id": trusted.id, "path": f, "content": "model"}),
+                           ("sandbox_fork", {"sandbox_id": trusted.id}),
+                           ("sandbox_reset", {"sandbox_id": trusted.id, "snapshot_id": snap.id})):
+            for _ in range(2):
+                r = kit.run_tool(name, args)
+                self.assertEqual((r.is_error, r.code, r.text), (True, "not_permitted", said), name)
+        with open(f) as written:
+            self.assertEqual(written.read(), "person\n")
+        self.assertEqual(sorted(s.id for s in Sandbox.list(url=url)), sorted([trusted.id, plain.id]))
+        # It can still be read, and the other sandbox is used as before.
+        read = kit.run_tool("sandbox_read_file", {"sandbox_id": trusted.id, "path": f})
+        self.assertFalse(read.is_error, read.text)
+        self.assertIn("person", read.text)
+        self.assertIn("plain ran", kit.run_tool("sandbox_exec", {"sandbox_id": plain.id, "command": "echo plain ran"}).text)
+        missing = kit.run_tool("sandbox_exec", {"sandbox_id": "sbx_aaaaaaaaaaaaaaaa", "command": "true"})
+        self.assertEqual(missing.code, "sandbox_not_found")
+        # A toolkit that keeps to its own does not find it at all.
+        r = self.kit(url=url).run_tool("sandbox_exec", {"sandbox_id": trusted.id, "command": "true"})
+        self.assertEqual((r.code, r.text), (missing.code, missing.text))
+
+        # Permitted, the model runs code in it and copies it.
+        on = self.kit(url=url, all_sandboxes=True, allow_trusted=True)
+        r = on.run_tool("sandbox_exec", {"sandbox_id": trusted.id, "command": f"echo model > {f}"})
+        self.assertFalse(r.is_error, r.text)
+        with open(f) as written:
+            self.assertEqual(written.read(), "model\n")
+        copy = on.run_tool("sandbox_fork", {"sandbox_id": trusted.id})
+        self.assertFalse(copy.is_error, copy.text)
+        (copy_id,) = {s.id for s in Sandbox.list(url=url)} - {trusted.id, plain.id}
+        self.assertEqual(Sandbox.connect(copy_id, url=url).info.isolation, "trusted")
+
+
+class TestToolkitOnAHostWithALimit(unittest.TestCase):
+    """A daemon with --max-timeout 10m, as #215 found: the toolkit keeps each
+    lifetime that it sets within the limit."""
+
+    @classmethod
+    def setUpClass(cls):
+        binary = os.environ.get("BOXFORK_TESTSERVER") or os.path.join(
+            os.path.dirname(__file__), "..", "..", "..", "bin", "boxfork-testserver")
+        cls.server = subprocess.Popen([binary, "--gpus", "0", "--max-timeout", "10m"],
+                                      stdin=subprocess.PIPE, stdout=subprocess.PIPE)
+        hello = json.loads(cls.server.stdout.readline())
+        cls.url, cls.key = hello["url"], key_of(hello)
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.server.stdin.close()
+        cls.server.wait(timeout=10)
+        cls.server.stdout.close()
+
+    def kit(self, **options):
+        kit = Toolkit(url=self.url, api_key=self.key, **options)
+        self.addCleanup(kit.close)
+        return kit
+
+    def left(self, sandbox_id):
+        return Sandbox.connect(sandbox_id, url=self.url, api_key=self.key).info.expires_at.timestamp() - time.time()
+
+    def test_the_toolkit_starts_its_sandbox_with_its_default_settings(self):
+        kit = self.kit()
+        r = kit.run_tool("sandbox_exec", {"command": "echo from-the-kit"})
+        self.assertFalse(r.is_error, r.text)
+        self.assertIn("exit code: 0", r.text)
+        self.assertIn("from-the-kit", r.text)
+        self.assertNotIn("The host limits", r.text)
+        (own,) = kit.sandboxes
+        self.assertAlmostEqual(self.left(own), 600, delta=10)
+        # Each use pushes its expiry back, to the limit and not past it.
+        time.sleep(2)
+        self.assertFalse(kit.run_tool("sandbox_read_file", {"path": "/etc/hosts"}).is_error)
+        self.assertGreater(self.left(own), 599)
+        self.assertLessEqual(self.left(own), 600)
+
+        # A sandbox the model starts or copies without a timeout lives as long as the host permits.
+        made = kit.run_tool("sandbox_create", {})
+        self.assertFalse(made.is_error, made.text)
+        self.assertAlmostEqual(self.left(made.data["id"]), 600, delta=10)
+        copy = kit.run_tool("sandbox_fork", {"sandbox_id": made.data["id"]})
+        self.assertFalse(copy.is_error, copy.text)
+        self.assertEqual(len(kit.sandboxes), 3)
+        for sid in kit.sandboxes:
+            self.assertAlmostEqual(self.left(sid), 600, delta=10)
+        # A timeout the model chooses is sent as it is, and the daemon says what is wrong with it.
+        r = kit.run_tool("sandbox_create", {"timeout_seconds": 900})
+        self.assertTrue(r.is_error)
+        self.assertIn("over this host's limit of 10m0s", r.text)
+
+    def test_a_command_that_can_outlive_its_sandbox_is_warned_of(self):
+        kit = self.kit()
+        warning = ("The host limits the sandbox lifetime to 10m0s. "
+                   "The sandbox may end before the command reaches its time limit.\n\n")
+        # On the first call, the note that the sandbox was started comes first.
+        r = kit.run_tool("sandbox_exec", {"command": "echo first", "timeout_seconds": 900})
+        (own,) = kit.sandboxes
+        self.assertTrue(r.text.startswith(f"Sandbox {own} was started for this session and is used whenever "
+                                          "sandbox_id is left out.\n\n" + warning), r.text)
+        r = kit.run_tool("sandbox_exec", {"command": "echo long", "timeout_seconds": 900})
+        self.assertFalse(r.is_error, r.text)
+        self.assertTrue(r.text.startswith(warning), r.text)
+        self.assertIn("long", r.text[len(warning):])
+        for args in ({"timeout_seconds": 600}, {"timeout_seconds": 1800.5}, {"timeout_seconds": 900, "background": True}, {}):
+            r = kit.run_tool("sandbox_exec", dict(args, command="echo short"))
+            self.assertNotIn("The host limits", r.text, args)
+        # A sandbox whose timeout the model chose is not looked after: nothing to warn of.
+        chosen = kit.run_tool("sandbox_create", {"timeout_seconds": 300}).data["id"]
+        r = kit.run_tool("sandbox_exec", {"sandbox_id": chosen, "command": "echo mine", "timeout_seconds": 900})
+        self.assertFalse(r.is_error, r.text)
+        self.assertNotIn("The host limits", r.text)
+
+
+class TestToolkitOnAHostWithNoLimit(Base):
+    def test_the_lifetimes_are_those_of_before(self):
+        kit = Toolkit()
+        self.addCleanup(kit.close)
+        r = kit.run_tool("sandbox_exec", {"command": "echo ran", "timeout_seconds": 900})
+        self.assertNotIn("The host limits", r.text)
+        made = kit.run_tool("sandbox_create", {}).data["id"]
+        for sid in kit.sandboxes:
+            self.assertAlmostEqual(Sandbox.connect(sid).info.expires_at.timestamp(), time.time() + 1800, delta=10)
+        self.assertIn(made, kit.sandboxes)
 
 
 class InTheSandbox:

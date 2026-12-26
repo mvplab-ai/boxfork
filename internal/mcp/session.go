@@ -62,6 +62,10 @@ type Session struct {
 	// AllSandboxes lets the agent see and use every sandbox and snapshot of
 	// the daemon. Without it the agent sees and uses only the session's.
 	AllSandboxes bool
+	// AllowTrusted offers the agent trusted sandboxes, which run without
+	// gVisor, where the daemon permits them. Without it the session does
+	// not make a trusted sandbox, and does not run code in one or copy one.
+	AllowTrusted bool
 	// Log gets what the person must know, such as a daemon too old for
 	// the name of the session.
 	Log *slog.Logger
@@ -79,6 +83,9 @@ type Session struct {
 	claimed claim
 	// long counts, by sandbox, the calls under way that can take long.
 	long map[string]int
+	// levels holds the isolation of the sandboxes the session has asked
+	// about, for a session without AllowTrusted.
+	levels map[string]string
 	// marks is what the session knows of the daemon and the metadata.
 	marks marks
 }
@@ -423,6 +430,9 @@ func (s *Session) Call(ctx context.Context, name string, args json.RawMessage) (
 	if refusal := s.guard(ctx, name, f); refusal != nil {
 		return *refusal, nil
 	}
+	if refusal := s.trusted(ctx, name, f); refusal != nil {
+		return *refusal, nil
+	}
 	// Look up the limit only if this call sets a managed lifetime. A later
 	// call may reach a restarted daemon or a different set of clusters.
 	limit := sync.OnceValue(func() time.Duration {
@@ -501,6 +511,7 @@ func (s *Session) Call(ctx context.Context, name string, args json.RawMessage) (
 		note = fmt.Sprintf("The session's sandbox %s no longer existed (it expired or was removed), so a new, empty one, %s, was started. Files from before are gone.", gone, id)
 	}
 	s.track(res, looked, want)
+	s.madePlain(res.Created)
 	if name == "sandbox_snapshot" && !res.IsError {
 		var d struct {
 			ID string `json:"snapshot_id"`
