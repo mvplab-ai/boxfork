@@ -249,9 +249,11 @@ ask() {
 }
 # The MCP server of the CLI, driven over its standard input as an agent
 # does: it lists the tools and calls sandbox_create with isolation trusted.
+# With TARGET set, it also runs a command in that sandbox. The arguments
+# after the first are flags of boxfork mcp.
 cat >"$T/mcp.py" <<'EOF'
-import json, subprocess, sys
-p = subprocess.Popen([sys.argv[1], "mcp"], stdin=subprocess.PIPE, stdout=subprocess.PIPE)
+import json, os, subprocess, sys
+p = subprocess.Popen([sys.argv[1], "mcp"] + sys.argv[2:], stdin=subprocess.PIPE, stdout=subprocess.PIPE)
 def ask(i, method, params):
     p.stdin.write((json.dumps({"jsonrpc": "2.0", "id": i, "method": method, "params": params}) + "\n").encode())
     p.stdin.flush()
@@ -261,17 +263,23 @@ def ask(i, method, params):
             return m
 ask(1, "initialize", {"protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "trusted.sh", "version": "1"}})
 tools = ask(2, "tools/list", {})["result"]["tools"]
-desc = [t for t in tools if t["name"] == "sandbox_create"][0]["inputSchema"]["properties"]["isolation"]["description"]
-print("DESC=" + json.dumps(desc))
+iso = [t for t in tools if t["name"] == "sandbox_create"][0]["inputSchema"]["properties"].get("isolation")
+print("OFFERED=" + str(iso is not None).lower())
+print("DESC=" + json.dumps((iso or {}).get("description", "")))
 r = ask(3, "tools/call", {"name": "sandbox_create", "arguments": {"isolation": "trusted"}})["result"]
 print("ERROR=" + str(r["isError"]).lower())
 print("TEXT=" + json.dumps(r["content"][0]["text"]))
 r = ask(4, "tools/call", {"name": "sandbox_list", "arguments": {}})["result"]
 print("LIST=" + json.dumps(r["content"][0]["text"]))
+if os.environ.get("TARGET"):
+    r = ask(5, "tools/call", {"name": "sandbox_exec", "arguments": {"sandbox_id": os.environ["TARGET"], "command": "echo ran-in-it"}})["result"]
+    print("EXEC_ERROR=" + str(r["isError"]).lower())
+    print("EXEC_TEXT=" + json.dumps(r["content"][0]["text"]))
 p.stdin.close()
 p.wait(timeout=120)
 EOF
-mcp() { $PY "$T/mcp.py" "$BOXFORK" >"$T/mcp" 2>"$T/mcp.err" || echo "MCP=failed $(cat "$T/mcp.err")" >>"$T/mcp"; }
+mcp() { $PY "$T/mcp.py" "$BOXFORK" "$@" >"$T/mcp" 2>"$T/mcp.err" || echo "MCP=failed $(cat "$T/mcp.err")" >>"$T/mcp"; }
+count() { api GET /v1/sandboxes | j 'len(d["sandboxes"])'; }
 mcpline() { sed -n "s/^$1=//p" "$T/mcp" | head -n 1; }
 
 echo "== start"
@@ -292,7 +300,7 @@ api POST /v1/pools '{"isolation":"trusted","size":1}' >/dev/null
 refused "a pool of trusted sandboxes" not_permitted
 res="$(api POST /v1/tools/sandbox_create '{"isolation":"trusted"}')"
 same "the tool kit's sandbox_create with isolation trusted is an error" "$(printf '%s' "$res" | j 'd["is_error"], d["code"]')" "True not_permitted"
-mcp
+mcp --allow-trusted
 same "over MCP, sandbox_create with isolation trusted is an error" "$(mcpline ERROR)" true
 has "and the model is told why" "$(mcpline TEXT)" "--allow-trusted"
 has "over MCP, the argument says what it gives up" "$(mcpline DESC)" "talks to the kernel of the host machine directly"
@@ -401,7 +409,19 @@ has "and the model reads that it has no gVisor" "$(printf '%s' "$res" | j 'd["te
 kt="$(printf '%s' "$res" | j 'd["created"][0]')"
 same "docker: it runs under runc" "$(runtime "$kt")" runc
 bx kill "$kt" >/dev/null
-mcp
+n0="$(count)"
+TARGET="$tr" mcp --all-sandboxes
+same "over MCP without --allow-trusted, sandbox_create offers no isolation" "$(mcpline OFFERED)" false
+same "and sandbox_create with isolation trusted is an error" "$(mcpline ERROR)" true
+has "the model is told that the person turns the level on" "$(mcpline TEXT)" "--allow-trusted of boxfork mcp"
+same "and no sandbox was made" "$(count)" "$n0"
+same "over MCP without --allow-trusted, a command in the trusted sandbox is an error" "$(mcpline EXEC_ERROR)" true
+has "and the model is told why" "$(mcpline EXEC_TEXT)" "is a trusted sandbox"
+TARGET="$tr" mcp --all-sandboxes --allow-trusted
+same "with --allow-trusted, the command runs in the trusted sandbox" "$(mcpline EXEC_ERROR)" false
+has "and gives its output" "$(mcpline EXEC_TEXT)" "ran-in-it"
+mcp --allow-trusted
+same "over MCP with --allow-trusted, sandbox_create offers isolation" "$(mcpline OFFERED)" true
 same "over MCP, sandbox_create with isolation trusted works" "$(mcpline ERROR)" false
 has "and says so" "$(mcpline TEXT)" "trusted (no gVisor)"
 has "over MCP, sandbox_list tells the level" "$(mcpline LIST)" "trusted (no gVisor)"

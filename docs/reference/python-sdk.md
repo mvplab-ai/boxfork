@@ -1569,7 +1569,8 @@ The daemon has the tool definitions. The tool kit gets them from `GET /v1/tools`
 
 ```python
 Toolkit(*, url=None, api_key=None, image=None, gpu=0, idle_timeout=1800,
-        max_sandboxes=16, max_gpus=0, keep=None, session=None, all_sandboxes=False)
+        max_sandboxes=16, max_gpus=0, keep=None, session=None, all_sandboxes=False,
+        allow_trusted=False)
 ```
 
 | Parameter | Type | Default | Meaning |
@@ -1583,8 +1584,9 @@ Toolkit(*, url=None, api_key=None, image=None, gpu=0, idle_timeout=1800,
 | `keep` | `Optional[bool]` | `None` | `True` does not kill the sandboxes at `close()`. With `None`, a tool kit with a `session` name on a daemon of 0.5.0 or later keeps them, and each other tool kit kills them. |
 | `session` | `Optional[str]` | `None` | The session name: 1 to 64 letters, digits, `.`, `_` and `-`. A later tool kit with the same name takes back the sandboxes and snapshots of this one. `None` gives a new name. |
 | `all_sandboxes` | `bool` | `False` | `True` lets the model see and use all sandboxes and snapshots of the daemon. |
+| `allow_trusted` | `bool` | `False` | `True` gives the model the trusted level, where the daemon permits it. With `False`, the model cannot make a trusted sandbox, and it cannot run code in a trusted sandbox or copy one. See [The isolation of a sandbox](mcp-and-tools.md#the-isolation-of-a-sandbox). |
 
-The parameters `image`, `gpu`, `idle_timeout`, `max_sandboxes`, `max_gpus`, `keep`, `session` and `all_sandboxes` are also attributes of the object.
+The parameters `image`, `gpu`, `idle_timeout`, `max_sandboxes`, `max_gpus`, `keep`, `session`, `all_sandboxes` and `allow_trusted` are also attributes of the object.
 The attribute `name` is the session name that the tool kit puts on what it makes: `session`, or the name that it made.
 
 A `Toolkit` is one session. It applies these rules:
@@ -1595,6 +1597,10 @@ A `Toolkit` is one session. It applies these rules:
 - When the model creates a sandbox or a fork without `timeout_seconds`, the tool kit sets the timeout to `idle_timeout`.
 - After each call in such a sandbox, the tool kit sets its timeout to `idle_timeout` again.
 - While a `sandbox_exec` call runs, the tool kit adds the longest time of a call, 1800 seconds, to that timeout.
+- The host can report its limit of the lifetime of a sandbox in `max_timeout_seconds` of `GET /v1/info`. The tool kit then uses the smaller of each timeout above and that limit.
+  A daemon of 0.5.0 or earlier does not report the limit.
+- A `sandbox_exec` in the foreground can have a time limit longer than the host limit. Its result then starts with a warning that the sandbox can end first.
+- Without `allow_trusted`, the tool kit refuses a trusted sandbox, and each call that runs code in a trusted sandbox or copies one. The result has the code `not_permitted`.
 - The tool kit shows and accepts only its own sandboxes and snapshots, unless `all_sandboxes` is `True`. A call that names a different one gets the result for one that does not exist.
 - A tool kit with a `session` name takes back the sandboxes and snapshots of an earlier tool kit or `boxfork mcp` with that name.
 - On a daemon of 0.4.1 or earlier, the tool kit puts no name on what it makes and writes one warning to the logger `boxfork.toolkit`. The other rules still apply.

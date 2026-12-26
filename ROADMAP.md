@@ -155,6 +155,9 @@ These items make the project easy to contribute to and safe to publish.
 | A failed GPU check answers 500 internal ([#46](https://github.com/mvplab-ai/boxfork/issues/46)) | Open |
 | A fork of a GPU sandbox asks only for the GPU count, not the model or the memory ([#47](https://github.com/mvplab-ai/boxfork/issues/47)) | Open |
 | The MCP session cannot make its own sandbox on a host with `--max-timeout` under 30 minutes ([#48](https://github.com/mvplab-ai/boxfork/issues/48)) | Built. The session uses the maximum lifetime that the host reports. |
+| The tool kits of the SDKs cannot start their sandbox on a host with `--max-timeout` under 30 minutes ([#215](https://github.com/mvplab-ai/boxfork/issues/215)) | Built. The tool kits of Python and TypeScript use the maximum lifetime that the host reports, as `boxfork mcp` does. |
+| A model can ask for a trusted sandbox through MCP and the tool kits ([#217](https://github.com/mvplab-ai/boxfork/issues/217)) | Step 1 built: `boxfork mcp --allow-trusted`, `allow_trusted` and `allowTrusted` turn the level on in the client, and it is off by default. Step 2, a key with fewer rights, is part of [#39](https://github.com/mvplab-ai/boxfork/issues/39). |
+| On a Mac, a sandbox is a plain container: decide what a person on a Mac gets ([#216](https://github.com/mvplab-ai/boxfork/issues/216)) | Open. Needs a decision. |
 | CLI: add a command to change the timeout of a sandbox ([#50](https://github.com/mvplab-ai/boxfork/issues/50)) | Built. `boxfork timeout <sandbox> <duration>`. |
 | At a restart, a sandbox whose GPU another sandbox has in the state is removed with its files ([#51](https://github.com/mvplab-ai/boxfork/issues/51)) | Open. Needs a decision. |
 | The trial container for gVisor does not hide the GPUs ([#52](https://github.com/mvplab-ai/boxfork/issues/52)) | Open. The change is built: the trial container gets `NVIDIA_VISIBLE_DEVICES=void`, and a test holds it. The check on a GPU machine remains. |

@@ -122,3 +122,60 @@ func TestCLITrustedOnADaemonOf041(t *testing.T) {
 		t.Fatalf("pools after the refusals: %+v", pools)
 	}
 }
+
+// boxfork mcp offers trusted sandboxes to the agent only with
+// --allow-trusted, also on a daemon that permits them.
+func TestMCPOffersTrustedSandboxesOnlyWithTheFlag(t *testing.T) {
+	c := newCLIWith(t, apitest.Options{AllowTrusted: true})
+	requests := `{"jsonrpc":"2.0","id":1,"method":"tools/list"}` + "\n" +
+		`{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"sandbox_create","arguments":{"isolation":"trusted"}}}` + "\n"
+	for _, tc := range []struct {
+		args    []string
+		offered bool
+		made    int
+	}{
+		{[]string{"mcp", "--keep"}, false, 0},
+		{[]string{"mcp", "--keep", "--allow-trusted"}, true, 1},
+	} {
+		o := c.runWith(requests, tc.args...)
+		if o.status != 0 {
+			t.Fatalf("%v ended with status %d: %s", tc.args, o.status, o.stderr)
+		}
+		lines := strings.Split(strings.TrimSpace(o.stdout), "\n")
+		if len(lines) != 2 {
+			t.Fatalf("%v gave %d replies:\n%s", tc.args, len(lines), o.stdout)
+		}
+		var list struct {
+			Result struct {
+				Tools []struct {
+					Name        string
+					InputSchema struct{ Properties map[string]any }
+				}
+			}
+		}
+		var call struct {
+			Result struct {
+				IsError bool
+				Content []struct{ Text string }
+			}
+		}
+		if json.Unmarshal([]byte(lines[0]), &list) != nil || json.Unmarshal([]byte(lines[1]), &call) != nil {
+			t.Fatalf("%v gave:\n%s", tc.args, o.stdout)
+		}
+		offered := false
+		for _, tool := range list.Result.Tools {
+			if tool.Name == "sandbox_create" {
+				_, offered = tool.InputSchema.Properties["isolation"]
+			}
+		}
+		if offered != tc.offered {
+			t.Errorf("%v: isolation offered %v, want %v", tc.args, offered, tc.offered)
+		}
+		if call.Result.IsError == (tc.made == 1) || (tc.made == 0 && !strings.Contains(call.Result.Content[0].Text, "--allow-trusted of boxfork mcp")) {
+			t.Errorf("%v: the create gave %+v", tc.args, call.Result)
+		}
+		if n := len(c.d.Manager.List()); n != tc.made {
+			t.Errorf("%v: %d sandboxes, want %d", tc.args, n, tc.made)
+		}
+	}
+}

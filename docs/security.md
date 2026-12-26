@@ -242,20 +242,31 @@ Do not use it for code from an unknown source. These are examples of such code:
 **Caution:** Do not start the daemon with `--allow-trusted` where a client runs code that you do not trust.
 The permission is for each client and each model of the daemon, as the next section says.
 
-### A model can ask for a trusted sandbox
+### A model and the trusted level
 
-On a daemon with `--allow-trusted`, the tool `sandbox_create` accepts `"isolation": "trusted"`.
-Thus a model that a client gives the tools can ask for a sandbox without gVisor, through MCP and through the tool kits.
-The code of that model then runs directly on the kernel of the host.
+A model gets the tools through `boxfork mcp` or through a tool kit of an SDK.
+These three clients do not give a model the trusted level, also on a daemon with `--allow-trusted`.
+The person who starts the client turns the level on: `boxfork mcp --allow-trusted`, `Toolkit(allow_trusted=True)` in Python, or `new Toolkit({ allowTrusted: true })` in TypeScript.
 
+Without that setting, the client applies these rules:
+
+- The schema of `sandbox_create` has no argument `isolation`.
+- A `sandbox_create` with an `isolation` other than `gvisor` gets an error result with the code `not_permitted`. The client sends no request, and makes no sandbox.
+- On a trusted sandbox, `sandbox_exec`, `sandbox_write_file`, `sandbox_fork` and `sandbox_reset` get the same error. These calls run code in the sandbox, or make a container without gVisor.
+  A model can see such a sandbox only with `--all-sandboxes`, or in a session of the same name as the session that made it.
+
+With the setting, a model that has the tools can ask for a sandbox without gVisor. The code of that model then runs directly on the kernel of the host.
 The description of the argument tells the model to ask for the level only when the user asks for it.
 It also tells the model never to ask for it for code from an unknown source.
 A description is text for a model. It does not stop a model that an attacker steered with text that the model read.
-[mcp-and-tools.md](reference/mcp-and-tools.md#the-isolation-of-a-sandbox) gives the argument and its description.
+[mcp-and-tools.md](reference/mcp-and-tools.md#the-isolation-of-a-sandbox) gives the argument, its description and the refusals.
 
-The permission is for the whole daemon. No setting gives it to one API key, one client or one model.
-The daemon has one API key ([Boundary 2](#boundary-2-a-client-and-the-daemon)).
-Thus an administrator who permits trusted sandboxes permits them to each holder of the key, and to each model that a client gives the tools.
+**Caution:** The rule is in the client, not in the daemon. A program that has the API key can ask the daemon for a trusted sandbox.
+An example is a model that has a shell and the key.
+
+The permission of the daemon is for the whole daemon. No setting gives it to one API key only.
+The daemon has one API key ([Boundary 2](#boundary-2-a-client-and-the-daemon)), and it cannot tell the CLI from MCP.
+A second key with fewer rights is part of [#39](https://github.com/mvplab-ai/boxfork/issues/39).
 
 ### Snapshots, forks, resets and pools
 

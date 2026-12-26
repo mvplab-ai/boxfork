@@ -81,6 +81,30 @@ _NAME = re.compile(r"[A-Za-z0-9._-]{1,64}")
 _NO_SANDBOX = ("No sandbox has that id. It may have timed out or been removed. "
                "Use sandbox_list to see what exists, or sandbox_create to start one.")
 _NO_SNAPSHOT = "No snapshot has that id. It may have been deleted."
+_NO_TRUSTED = ("This session does not offer trusted sandboxes: a trusted sandbox runs without gVisor. "
+               "The person who starts the session turns them on with allow_trusted=True. "
+               "Leave isolation out: the sandbox then has the host's own isolation.")
+# The tools that run code in a sandbox, change it or copy it.
+_INTO_SANDBOX = ("sandbox_exec", "sandbox_write_file", "sandbox_fork", "sandbox_reset")
+# The time limit of sandbox_exec when the model gives none, as tools.DefaultExecTimeout.
+_EXEC_TIMEOUT = 120.0
+
+
+def _duration(seconds: float) -> str:
+    """A time as Go's time.Duration writes it, such as "10m0s"."""
+    h, rest = divmod(seconds, 3600)
+    m, s = divmod(rest, 60)
+    text = str(int(s)) if s == int(s) else f"{s:.9f}".rstrip("0")
+    if h:
+        return f"{int(h)}h{int(m)}m{text}s"
+    if m:
+        return f"{int(m)}m{text}s"
+    return text + "s"
+
+
+def _capped(seconds: float, limit: float) -> float:
+    """A lifetime kept within the host's limit; 0 is no limit."""
+    return min(seconds, limit) if limit > 0 else seconds
 
 
 @dataclass
@@ -125,12 +149,24 @@ class Toolkit:
     use every sandbox of the daemon, not only the toolkit's. A toolkit may be
     used from several threads at once. Once closed it carries out no more
     calls.
+
+    ``allow_trusted`` lets the model use trusted sandboxes, which run
+    without gVisor. It is off by default. Then ``sandbox_create`` has no
+    ``isolation`` argument, and the toolkit refuses one other than
+    ``"gvisor"`` before it sends a request. The toolkit also does not run
+    code in a trusted sandbox, write files in it, copy it or reset it. This
+    is a guard in the client, not a boundary: a model with a shell and the
+    API key can still call the daemon directly.
+
+    On a daemon that limits the lifetime of a sandbox, each lifetime that
+    the toolkit sets itself is kept within that limit. A timeout that the
+    model chooses is sent as the model gave it.
     """
 
     def __init__(self, *, url: Optional[str] = None, api_key: Optional[str] = None,
                  image: Optional[str] = None, gpu: int = 0, idle_timeout: float = 1800,
                  max_sandboxes: int = 16, max_gpus: int = 0, keep: Optional[bool] = None,
-                 session: Optional[str] = None, all_sandboxes: bool = False):
+                 session: Optional[str] = None, all_sandboxes: bool = False, allow_trusted: bool = False):
         if idle_timeout <= 0:
             raise BoxforkError("idle_timeout must be more than zero")
         if gpu < 0:
@@ -148,6 +184,9 @@ class Toolkit:
         # where the daemon keeps the name on them. See _keeps.
         self.keep = keep
         self.session, self.all_sandboxes = session, all_sandboxes
+        self.allow_trusted = allow_trusted
+        # By sandbox, its isolation. The level of a sandbox never changes.
+        self._isolation: Dict[str, str] = {}
         # Whether the daemon keeps the marks; None until the toolkit knows.
         self._marks: Optional[bool] = None
         #: The name put on what the toolkit makes: ``session``, or one made up.
@@ -176,6 +215,23 @@ class Toolkit:
             self._raw = self._conn.call("GET", "/v1/tools")["tools"]
         return self._raw
 
+    def _offered(self) -> List[Dict[str, Any]]:
+        """The definitions as the model gets them. Without allow_trusted,
+        sandbox_create has no isolation argument. The cached copy is not changed."""
+        defs = self._definitions()
+        if self.allow_trusted:
+            return defs
+        out = []
+        for d in defs:
+            props = d["input_schema"].get("properties") or {}
+            if d["name"] == "sandbox_create" and "isolation" in props:
+                schema = dict(d["input_schema"], properties={k: v for k, v in props.items() if k != "isolation"})
+                if isinstance(schema.get("required"), list):
+                    schema["required"] = [r for r in schema["required"] if r != "isolation"]
+                d = dict(d, input_schema=schema)
+            out.append(d)
+        return out
+
     def tools(self, format: str = "openai") -> List[Dict[str, Any]]:
         """The tool definitions, in the shape a model API expects.
 
@@ -191,7 +247,7 @@ class Toolkit:
         ``"raw"``
             As the daemon gives them: name, title, description, input_schema.
         """
-        defs = self._definitions()
+        defs = self._offered()
         if format == "raw":
             return [dict(d) for d in defs]
         if format == "openai":
@@ -355,6 +411,42 @@ class Toolkit:
                 return ToolResult(text=_NO_SNAPSHOT, is_error=True, code="snapshot_not_found")
         return None
 
+    def _trusted_guard(self, name: str, args: Mapping[str, Any]) -> Optional[ToolResult]:
+        """Without allow_trusted, refuse to run code in a trusted sandbox that
+        the model names, to change it or to copy it."""
+        sid = args.get("sandbox_id")
+        if self.allow_trusted or name not in _INTO_SANDBOX or not isinstance(sid, str) or not sid:
+            return None
+        with self._lock:
+            level = self._isolation.get(sid)
+        if level is None:
+            try:
+                level = self._conn.call("GET", sandbox_path(sid)).get("isolation") or ""
+            except NotFound:
+                return None  # the daemon gives the answer
+            with self._lock:
+                self._isolation[sid] = level
+        if level != "trusted":
+            return None
+        return ToolResult(text=f"Sandbox {sid} is a trusted sandbox, which runs without gVisor, and this session does "
+                               "not run code in it or copy it. The person who starts the session permits that with "
+                               "allow_trusted=True.", is_error=True, code="not_permitted")
+
+    def _host_limit(self):
+        """A function that gives the host's longest sandbox lifetime in
+        seconds, 0 for no limit. It asks the daemon at most once."""
+        got: List[float] = []
+
+        def limit() -> float:
+            if not got:
+                try:
+                    value = self._conn.call("GET", "/v1/info").get("max_timeout_seconds") or 0
+                    got.append(float(value) if isinstance(value, (int, float)) and not isinstance(value, bool) else 0.0)
+                except BoxforkError:
+                    got.append(0.0)  # the daemon still enforces its own limit
+            return got[0]
+        return limit
+
     def _can_mark(self) -> bool:
         """Whether the daemon keeps the metadata of a tool call, as its tool
         definitions say. A daemon of 0.4.1 and earlier says nothing of it and
@@ -461,20 +553,34 @@ class Toolkit:
                     if name is None or d["name"] == name), default=0)
 
     @contextlib.contextmanager
-    def _held(self, name: str, sandbox_id: Any) -> Iterator[None]:
+    def _held(self, name: str, args: Mapping[str, Any], limit) -> Iterator[str]:
         """Keep the sandbox a call runs in for as long as the call can take.
 
         A sandbox's expiry is otherwise only pushed back when a call returns,
         so a command longer than what was left would lose its sandbox half-way.
+        Gives a warning for the model when the host's limit can end the
+        sandbox before the command reaches its time limit, else "".
         """
+        sandbox_id = args.get("sandbox_id")
         if not isinstance(sandbox_id, str) or not sandbox_id or self._longest(name) <= 0:
-            yield
+            yield ""
             return
         with self._lock:
             self._long[sandbox_id] = self._long.get(sandbox_id, 0) + 1
-        self._touch(sandbox_id)
+            held = self._started.get(sandbox_id)
+        self._touch(sandbox_id, limit)
+        warning = ""
+        if held is not None and held.looked_after and name == "sandbox_exec":
+            wait, background = args.get("timeout_seconds"), args.get("background")
+            wait = _EXEC_TIMEOUT if wait is None else wait
+            # Arguments of the wrong type are the daemon's to refuse.
+            if isinstance(wait, (int, float)) and not isinstance(wait, bool) and (background is None or background is False):
+                host = limit()
+                if 0 < host < wait <= self._longest():
+                    warning = (f"The host limits the sandbox lifetime to {_duration(host)}. "
+                               "The sandbox may end before the command reaches its time limit.")
         try:
-            yield
+            yield warning
         finally:
             with self._lock:
                 left = self._long.get(sandbox_id, 0) - 1
@@ -483,10 +589,10 @@ class Toolkit:
                 else:
                     self._long.pop(sandbox_id, None)
 
-    def _own_sandbox(self):
+    def _own_sandbox(self, limit):
         """Returns (id, note, failure): the toolkit's own sandbox, found or
         started if there is none, with a note for the model when it is not
-        the one it had."""
+        the one it had. ``limit`` gives the host's limit of lifetimes."""
         with self._own_lock:
             with self._lock:
                 own = self._own
@@ -507,7 +613,7 @@ class Toolkit:
                 return "", "", full
             reserved = (1, self.gpu)
             try:
-                args: Dict[str, Any] = {"timeout_seconds": self.idle_timeout}
+                args: Dict[str, Any] = {"timeout_seconds": _capped(self.idle_timeout, limit())}
                 if self.image:
                     args["image"] = self.image
                 if self.gpu:
@@ -577,16 +683,24 @@ class Toolkit:
         with self._lock:
             if self._closed:
                 return self._closed_result()
-        refusal = self._guard(name, args)
+        # Said before any request: the tools do not offer the trusted level.
+        if (name == "sandbox_create" and not self.allow_trusted and "isolation" in args
+                and args["isolation"] != "gvisor"):
+            return ToolResult(text=_NO_TRUSTED, is_error=True, code="not_permitted")
+        # The scope comes first, so that a sandbox of another session is not found.
+        refusal = self._guard(name, args) or self._trusted_guard(name, args)
         if refusal:
             return refusal
+        # Asked for only if this call sets a lifetime. A later call may reach
+        # a restarted daemon.
+        limit = self._host_limit()
 
         note = ""
         # Left out, null or empty, the toolkit's own sandbox is meant. A
         # sandbox_id of any other kind is the daemon's to refuse.
         own = name in self._session_tools() and args.get("sandbox_id") in (None, "")
         if own:
-            sid, note, failure = self._own_sandbox()
+            sid, note, failure = self._own_sandbox(limit)
             if failure:
                 return failure
             args["sandbox_id"] = sid
@@ -601,7 +715,7 @@ class Toolkit:
                 return full
             reserved = want
             if "timeout_seconds" not in args:
-                args["timeout_seconds"], looked_after = self.idle_timeout, True
+                args["timeout_seconds"], looked_after = _capped(self.idle_timeout, limit()), True
             # A copy of the toolkit's own sandbox is not its own sandbox: the
             # copies get the toolkit's marks and no others.
             if self._can_mark():
@@ -609,20 +723,23 @@ class Toolkit:
         elif name == "sandbox_snapshot" and self._can_mark():
             self._marked(args)
 
-        try:
-            with self._held(name, args.get("sandbox_id")):
+        def call() -> Dict[str, Any]:
+            with self._held(name, args, limit) as warning:
                 res = self._call(name, args)
+            return dict(res, text=warning + "\n\n" + res.get("text", "")) if warning else res
+
+        try:
+            res = call()
             if own and res.get("code") == "sandbox_not_found":
                 # The toolkit's sandbox expired or was removed behind its back.
                 # The call did nothing, so it is safe to make again in a new one.
                 gone = args["sandbox_id"]
                 self._track([], [gone], False)
-                sid, _, failure = self._own_sandbox()
+                sid, _, failure = self._own_sandbox(limit)
                 if failure:
                     return failure
                 args["sandbox_id"] = sid
-                with self._held(name, sid):
-                    res = self._call(name, args)
+                res = call()
                 note = (f"The session's sandbox {gone} no longer existed (it expired or was removed), so a new, "
                         f"empty one, {sid}, was started. Files from before are gone.")
             late = self._track(res.get("created") or [], res.get("removed") or [], looked_after, reserved,
@@ -641,17 +758,18 @@ class Toolkit:
             res = self._only_own(res)
         elif not self.all_sandboxes and name == "gpu_list":
             res = self._hide_others(res)
-        self._touch(args.get("sandbox_id"))
+        self._touch(args.get("sandbox_id"), limit)
         text = res.get("text", "")
         if note:
             text = note + "\n\n" + text
         return ToolResult(text=text, data=res.get("data"), is_error=bool(res.get("is_error")),
                           code=res.get("code", ""), call_id=call_id)
 
-    def _touch(self, sandbox_id: Any) -> None:
+    def _touch(self, sandbox_id: Any, limit) -> None:
         """Push back the expiry of a sandbox the toolkit looks after: to the
         idle time from now, and by as much more as a call can take for as
-        long as one that can take long is under way in it."""
+        long as one that can take long is under way in it. Never past the
+        host's limit, which ``limit`` gives."""
         if not isinstance(sandbox_id, str):
             return
         with self._lock:
@@ -661,7 +779,8 @@ class Toolkit:
         if looked_after:
             try:
                 self._conn.call("POST", sandbox_path(sandbox_id, "/timeout"),
-                                json_body={"timeout_seconds": self.idle_timeout + (self._longest() if busy else 0)})
+                                json_body={"timeout_seconds": _capped(self.idle_timeout + (self._longest() if busy else 0),
+                                                                      limit())})
             except BoxforkError:
                 pass  # one that is gone is found out on its next use
 

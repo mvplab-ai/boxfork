@@ -155,9 +155,9 @@ func (s *Server) result(fields map[string]any) map[string]any {
 	return fields
 }
 
-// Tools returns the tool list in the protocol's shape.
-func Tools() []map[string]any {
-	list := tools.List()
+// tools returns the tool list of the session in the protocol's shape.
+func (s *Server) tools() []map[string]any {
+	list := s.Session.offered()
 	out := make([]map[string]any, len(list))
 	for i, t := range list {
 		out[i] = map[string]any{
@@ -356,7 +356,7 @@ func (s *Server) one(ctx context.Context, raw []byte, to answer) {
 			"cacheScope": "public",
 		}), nil))
 	case "tools/list":
-		to(envelope(msg.ID, s.result(map[string]any{"tools": Tools(), "ttlMs": 3600000, "cacheScope": "public"}), nil))
+		to(envelope(msg.ID, s.result(map[string]any{"tools": s.tools(), "ttlMs": 3600000, "cacheScope": "public"}), nil))
 	case "tools/call":
 		s.call(ctx, msg, to)
 	default:

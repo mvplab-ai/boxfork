@@ -64,7 +64,8 @@ test("a trusted sandbox is refused on a daemon of 0.4.1", async () => {
     const e = refused as APIError;
     expect([e.status, e.code, e.message.includes('unknown field "isolation"')]).toEqual([400, "invalid_request", true]);
   }
-  const k = new Toolkit({ ...at, session: "agent-2" });
+  // A tool kit offers the level only with allowTrusted; with it, the daemon refuses it.
+  const k = new Toolkit({ ...at, session: "agent-2", allowTrusted: true });
   const r = await k.runTool("sandbox_create", { isolation: "trusted" });
   expect([r.isError, r.code, r.text.includes('unknown field "isolation"')]).toEqual([true, "invalid_request", true]);
   await k.close();

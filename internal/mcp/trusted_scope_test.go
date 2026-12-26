@@ -18,7 +18,7 @@ func TestASessionKeepsToItsOwnTrustedSandboxes(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	a := join(t, d, dir, func(s *mcp.Session) { s.Name = "agent-1" })
+	a := join(t, d, dir, func(s *mcp.Session) { s.Name, s.AllowTrusted = "agent-1", true })
 	b := join(t, d, dir, nil)
 
 	text := a.ok("sandbox_create", obj{"isolation": "trusted"})
@@ -73,7 +73,7 @@ func TestATrustedSandboxOnADaemonOf041IsRefused(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	a := joinVia(t, apitest.Like041(d.Server.Handler()), d, dir, func(s *mcp.Session) { s.Name = "agent-1" })
+	a := joinVia(t, apitest.Like041(d.Server.Handler()), d, dir, func(s *mcp.Session) { s.Name, s.AllowTrusted = "agent-1", true })
 	text, isErr := a.tool("sandbox_create", obj{"isolation": "trusted"})
 	if !isErr || !strings.Contains(text, `unknown field "isolation"`) {
 		t.Fatalf("a trusted sandbox on a daemon of 0.4.1: (%v) %q", isErr, text)

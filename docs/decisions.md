@@ -54,6 +54,7 @@ Do not delete an old record. If a decision changes, add a new record and set the
 | 44 | No client stops the wait for a command, and the stream of a silent command gets an empty line each 15 seconds | Accepted on 14 December 2026 |
 | 46 | A daemon does not delete a volume that another daemon made, and the ownership of volumes waits | Accepted on 14 December 2026 |
 | 47 | A sandbox of the process isolation mode ends with one kill as its own user, and a removal that leaves a process fails | Accepted on 14 December 2026 |
+| 48 | The tools give a model the trusted level only when the person turns it on in the client | Accepted on 26 December 2026 |
 
 ## 1. Sandboxes for agents first, open source, on your own machine
 
@@ -2438,3 +2439,30 @@ The System V IPC objects of a sandbox also stayed after its removal, and the nex
 - A process in an uninterruptible wait of the kernel for more than 30 seconds makes the removal fail. The sandbox then stays until a later removal works.
 - While a sandbox runs, its System V IPC objects are a channel to another sandbox. Their limits are for all sandboxes together.
   [docs/security.md](security.md#what-this-mode-does-not-protect) lists this.
+
+## 48. The tools give a model the trusted level only when the person turns it on in the client
+
+**Context.** On a daemon with `--allow-trusted`, `sandbox_create` of the tools accepted `"isolation": "trusted"`.
+Thus each model that `boxfork mcp` or a tool kit gave the tools got the means to make a sandbox without gVisor.
+The description of the argument told the model when to ask for it. A description does not stop a model that an attacker steered.
+A person asked if the level can be for the CLI only, and not for MCP ([#217](https://github.com/mvplab-ai/boxfork/issues/217)).
+
+**Decision.**
+
+- `boxfork mcp`, the Python `Toolkit` and the TypeScript `Toolkit` give the level to a model only with a setting of the client: `--allow-trusted`, `allow_trusted=True` or `allowTrusted: true`. It is off by default.
+- Without the setting, the schema of `sandbox_create` has no `isolation`. A `sandbox_create` with an `isolation` other than `gvisor` gets `not_permitted`, and the client sends no request.
+- Without the setting, the client also refuses `sandbox_exec`, `sandbox_write_file`, `sandbox_fork` and `sandbox_reset` on a trusted sandbox, with `not_permitted`.
+  A fork of a trusted sandbox gives trusted copies, and the other three run code in a container without gVisor. This answers the open question of #217 about forks.
+- `sandbox_read_file`, `sandbox_snapshot`, `sandbox_list` and `sandbox_kill` stay open on a trusted sandbox. They run no code in it, and a sandbox from its snapshot gets the isolation of the daemon.
+- The client asks the daemon for the isolation of a sandbox one time. A sandbox does not change its isolation.
+- The check comes after the rule of the session. Thus the sandbox of another session gets the answer for a sandbox that does not exist.
+- The daemon and `GET /v1/tools` do not change. The control service forwards the tools as before.
+
+**Reason.**
+
+- The daemon has one API key, and the CLI, the SDKs and `boxfork mcp` are clients with that key. A header that names the client is a claim of the client, not a proof. Thus the daemon cannot give the level to one client only.
+- The person who starts `boxfork mcp` or makes a `Toolkit` chooses which model gets the tools. That person is the one who can choose the level for the model.
+- Off by default is the safe side. A person who uses the level through MCP adds one flag. The CHANGELOG says so under "read before you upgrade".
+
+**What it does not stop.** The rule is in the client. A program with the API key can ask the daemon directly, for example a model that has a shell and the key.
+A real boundary needs a second key for which the daemon refuses the level. That is part of [#39](https://github.com/mvplab-ai/boxfork/issues/39).

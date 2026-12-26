@@ -61,7 +61,7 @@ export class ToolResult {
 interface RawResult { text?: string; data?: unknown; is_error?: boolean; code?: string; created?: string[]; removed?: string[] }
 
 /** A sandbox as the daemon describes it, as far as a session reads it. */
-interface RawSandbox { id: string; gpus?: unknown[]; metadata?: Record<string, string>; expires_at?: string; created_at?: string }
+interface RawSandbox { id: string; gpus?: unknown[]; metadata?: Record<string, string>; expires_at?: string; created_at?: string; isolation?: string }
 
 /**
  * The metadata a session puts on what it makes: the session's name, and on
@@ -75,6 +75,31 @@ const NAME = /^[A-Za-z0-9._-]{1,64}$/;
 // toolkit says the same of one that is not its own.
 const NO_SANDBOX = "No sandbox has that id. It may have timed out or been removed. Use sandbox_list to see what exists, or sandbox_create to start one.";
 const NO_SNAPSHOT = "No snapshot has that id. It may have been deleted.";
+// What a toolkit without allowTrusted says of the trusted level.
+const NO_TRUSTED = "This session does not offer trusted sandboxes: a trusted sandbox runs without gVisor. " +
+  "The person who starts the session turns them on with allowTrusted: true. Leave isolation out: the sandbox then has the host's own isolation.";
+const noTrustedUse = (id: string) => `Sandbox ${id} is a trusted sandbox, which runs without gVisor, and this session does not run code in it or copy it. ` +
+  "The person who starts the session permits that with allowTrusted: true.";
+/** The tools that run code in a sandbox or copy it. Without allowTrusted they refuse a trusted sandbox. */
+const RUN_OR_COPY = new Set(["sandbox_exec", "sandbox_write_file", "sandbox_fork", "sandbox_reset"]);
+/** The time limit of sandbox_exec when the call gives none, in seconds, as the daemon's. */
+const EXEC_TIMEOUT = 120;
+
+/** The host's longest sandbox lifetime in seconds, 0 for no limit. Read once, and only when a call needs it. */
+type Limit = () => Promise<number>;
+
+/** A lifetime kept within the host's limit. */
+const capped = (seconds: number, limit: number) => (limit > 0 ? Math.min(seconds, limit) : seconds);
+
+/** Seconds as Go's time.Duration writes them, as the daemon says them: 45s, 10m0s, 1h30m0s. */
+function duration(seconds: number): string {
+  const h = Math.floor(seconds / 3600);
+  const m = Math.floor((seconds % 3600) / 60);
+  const s = seconds % 60;
+  if (h) return `${h}h${m}m${s}s`;
+  if (m) return `${m}m${s}s`;
+  return `${s}s`;
+}
 
 /** What the toolkit knows of one of its sandboxes. */
 interface Held {
@@ -132,6 +157,16 @@ export interface ToolkitOptions extends ConnectionOptions {
   session?: string;
   /** Let the model see and use every sandbox and snapshot of the daemon, not only the toolkit's. */
   allSandboxes?: boolean;
+  /**
+   * Offer the model the trusted level. Default false.
+   *
+   * A trusted sandbox runs without gVisor. The daemon permits it only with `--allow-trusted`.
+   * Without this setting, `sandbox_create` has no `isolation` in its schema and the toolkit
+   * refuses a request for a trusted sandbox. It also refuses to run code in a trusted sandbox
+   * or to copy one. This is a guard in the client: a model that has the API key can still call
+   * the daemon directly.
+   */
+  allowTrusted?: boolean;
 }
 
 /**
@@ -154,6 +189,7 @@ export class Toolkit {
   readonly keep?: boolean;
   readonly session?: string;
   readonly allSandboxes: boolean;
+  readonly allowTrusted: boolean;
   /** The name put on what the toolkit makes: `session`, or one made up. */
   readonly name: string;
 
@@ -176,6 +212,8 @@ export class Toolkit {
   private marks?: boolean;
   /** By sandbox, the calls under way that can take long. */
   private readonly long = new Map<string, number>();
+  /** By sandbox, its isolation as the daemon said it. The level of a sandbox does not change. */
+  private readonly isolations = new Map<string, string>();
   private closed = false;
 
   constructor(options: ToolkitOptions = {}) {
@@ -196,6 +234,7 @@ export class Toolkit {
     this.maxSandboxes = options.maxSandboxes ?? 16;
     this.session = options.session;
     this.allSandboxes = options.allSandboxes ?? false;
+    this.allowTrusted = options.allowTrusted ?? false;
     this.keep = options.keep;
     this.name = options.session ?? [...crypto.getRandomValues(new Uint8Array(8))].map((b) => b.toString(16).padStart(2, "0")).join("");
   }
@@ -219,7 +258,7 @@ export class Toolkit {
    * - `"raw"`: as the daemon gives them.
    */
   async tools(format: ToolFormat = "openai"): Promise<JSONObject[]> {
-    const defs = await this.raw();
+    const defs = (await this.raw()).map((d) => this.offered(d));
     switch (format) {
       case "raw":
         return defs.map((d) => ({ ...d }));
@@ -235,6 +274,45 @@ export class Toolkit {
       default:
         throw new BoxforkError(`unknown format ${JSON.stringify(format)}; use openai, openai-responses, anthropic, gemini or raw`);
     }
+  }
+
+  /** A definition as the toolkit offers it: without allowTrusted, sandbox_create has no isolation. The cached one is not changed. */
+  private offered(d: ToolDefinition): ToolDefinition {
+    const props = d.input_schema.properties as JSONObject | undefined;
+    if (this.allowTrusted || d.name !== "sandbox_create" || !props || typeof props !== "object" || !("isolation" in props)) return d;
+    const { isolation: _, ...rest } = props;
+    const schema: JSONObject = { ...d.input_schema, properties: rest };
+    if (Array.isArray(schema.required)) schema.required = schema.required.filter((k) => k !== "isolation");
+    return { ...d, input_schema: schema };
+  }
+
+  /**
+   * Without allowTrusted, refuses a call that runs code in a trusted sandbox
+   * or copies one. Only an id that the model gives is checked: the
+   * toolkit's own sandbox is never trusted.
+   */
+  private async trusted(name: string, args: JSONObject): Promise<ToolResult | undefined> {
+    const id = args.sandbox_id;
+    if (this.allowTrusted || !RUN_OR_COPY.has(name) || typeof id !== "string" || !id) return undefined;
+    let level = this.isolations.get(id);
+    if (level === undefined) {
+      try {
+        level = (await this.connection.call<RawSandbox>("GET", sandboxPath(id))).isolation ?? "";
+      } catch (e) {
+        if (e instanceof NotFound) return undefined; // the daemon answers the call
+        throw e;
+      }
+      this.isolations.set(id, level);
+    }
+    return level === "trusted" ? new ToolResult(noTrustedUse(id), undefined, true, "not_permitted") : undefined;
+  }
+
+  /** Reads the host's limit of a sandbox lifetime when first asked. A daemon that does not say it, or cannot be asked, has none here: it still enforces its own. */
+  private hostLimit(): Limit {
+    let read: Promise<number> | undefined;
+    return () => (read ??= this.connection.call<{ max_timeout_seconds?: unknown }>("GET", "/v1/info").then(
+      (info) => (typeof info.max_timeout_seconds === "number" && info.max_timeout_seconds > 0 ? info.max_timeout_seconds : 0),
+      () => 0));
   }
 
   private closedResult(): ToolResult {
@@ -490,13 +568,15 @@ export class Toolkit {
    * returns, so a command longer than what was left would lose its sandbox
    * half-way.
    */
-  private async held(name: string, args: JSONObject): Promise<RawResult> {
+  private async held(name: string, args: JSONObject, limit: Limit): Promise<RawResult> {
     const id = args.sandbox_id;
     if (typeof id !== "string" || !id || (await this.longest(name)) <= 0) return this.call(name, args);
     this.long.set(id, (this.long.get(id) ?? 0) + 1);
     try {
-      await this.touch(id);
-      return await this.call(name, args);
+      await this.touch(id, limit);
+      const warning = name === "sandbox_exec" ? await this.overLimit(id, args, limit) : "";
+      const res = await this.call(name, args);
+      return warning ? { ...res, text: warning + "\n\n" + (res.text ?? "") } : res;
     } finally {
       const left = (this.long.get(id) ?? 0) - 1;
       if (left > 0) this.long.set(id, left);
@@ -505,10 +585,25 @@ export class Toolkit {
   }
 
   /**
+   * The warning for a command in a sandbox the toolkit looks after whose
+   * time limit is longer than the host lets a sandbox live. A limit longer
+   * than any call can take is the daemon's to refuse.
+   */
+  private async overLimit(id: string, args: JSONObject, limit: Limit): Promise<string> {
+    if (!this.started.get(id)?.lookedAfter) return "";
+    const host = await limit();
+    const seconds = args.timeout_seconds ?? EXEC_TIMEOUT;
+    const background = args.background ?? false;
+    if (host <= 0 || typeof seconds !== "number" || background !== false) return "";
+    if (seconds <= host || seconds > (await this.longest())) return "";
+    return `The host limits the sandbox lifetime to ${duration(host)}. The sandbox may end before the command reaches its time limit.`;
+  }
+
+  /**
    * The toolkit's own sandbox, found or started if there is none, with a
    * note for the model when it is not the one it had.
    */
-  private ownSandbox(): Promise<{ id: string; note: string; failure?: ToolResult }> {
+  private ownSandbox(limit: Limit): Promise<{ id: string; note: string; failure?: ToolResult }> {
     if (this.own) return Promise.resolve({ id: this.own, note: "" });
     // Calls that arrive while the sandbox is being started wait for that one.
     if (this.ownPending) return this.ownPending.then((r) => ({ ...r, note: "" }));
@@ -530,7 +625,7 @@ export class Toolkit {
       if (full) return { id: "", note: "", failure: full };
       let reserved: [number, number] = [1, this.gpu];
       try {
-        const args: JSONObject = { timeout_seconds: this.idleTimeout };
+        const args: JSONObject = { timeout_seconds: capped(this.idleTimeout, await limit()) };
         if (this.image) args.image = this.image;
         if (this.gpu) args.gpu = this.gpu;
         if (await this.canMark()) this.marked(args, true);
@@ -593,9 +688,16 @@ export class Toolkit {
     const args: JSONObject = { ...(given as JSONObject) };
     const withId = (r: ToolResult) => new ToolResult(r.text, r.data, r.isError, r.code, callId);
     if (this.closed) return withId(this.closedResult());
+    // Said before anything is sent on the strength of the call.
+    if (!this.allowTrusted && name === "sandbox_create" && args.isolation !== undefined && args.isolation !== "gvisor") {
+      return failed(NO_TRUSTED, "not_permitted");
+    }
 
-    const refusal = await this.guard(name, args);
+    const refusal = (await this.guard(name, args)) ?? (await this.trusted(name, args));
     if (refusal) return withId(refusal);
+    // Read only if the call sets a lifetime the toolkit looks after. A later
+    // call may reach a restarted daemon.
+    const limit = this.hostLimit();
 
     let note = "";
     const sessionTools = new Set((await this.raw()).filter((d) => d.session_sandbox).map((d) => d.name));
@@ -603,7 +705,7 @@ export class Toolkit {
     // sandbox_id of any other kind is the daemon's to refuse.
     const own = sessionTools.has(name) && (args.sandbox_id === undefined || args.sandbox_id === null || args.sandbox_id === "");
     if (own) {
-      const found = await this.ownSandbox();
+      const found = await this.ownSandbox(limit);
       if (found.failure) return withId(found.failure);
       args.sandbox_id = found.id;
       note = found.note;
@@ -619,7 +721,7 @@ export class Toolkit {
       if (full) return withId(full);
       reserved = want;
       if (!("timeout_seconds" in args)) {
-        args.timeout_seconds = this.idleTimeout;
+        args.timeout_seconds = capped(this.idleTimeout, await limit());
         lookedAfter = true;
       }
       // A copy of the toolkit's own sandbox is not its own sandbox: the
@@ -632,16 +734,16 @@ export class Toolkit {
     let res: RawResult;
     let late: string[];
     try {
-      res = await this.held(name, args);
+      res = await this.held(name, args, limit);
       if (own && res.code === "sandbox_not_found") {
         // The toolkit's sandbox expired or was removed behind its back. The
         // call did nothing, so it is safe to make again in a new one.
         const gone = args.sandbox_id as string;
         await this.track([], [gone]);
-        const { id, failure } = await this.ownSandbox();
+        const { id, failure } = await this.ownSandbox(limit);
         if (failure) return withId(failure);
         args.sandbox_id = id;
-        res = await this.held(name, args);
+        res = await this.held(name, args, limit);
         note = `The session's sandbox ${gone} no longer existed (it expired or was removed), so a new, empty one, ${id}, was started. Files from before are gone.`;
       }
       late = await this.track(res.created, res.removed, lookedAfter, reserved, gpusOf(res));
@@ -658,7 +760,7 @@ export class Toolkit {
     }
     if (!this.allSandboxes && name === "sandbox_list") res = this.onlyOwn(res);
     else if (!this.allSandboxes && name === "gpu_list") res = await this.hideOthers(res);
-    await this.touch(args.sandbox_id);
+    await this.touch(args.sandbox_id, limit);
     const text = note ? note + "\n\n" + (res.text ?? "") : (res.text ?? "");
     return new ToolResult(text, res.data, Boolean(res.is_error), res.code ?? "", callId);
   }
@@ -666,12 +768,12 @@ export class Toolkit {
   /**
    * Pushes back the expiry of a sandbox the toolkit looks after: to the idle
    * time from now, and by as much more as a call can take for as long as one
-   * that can take long is under way in it.
+   * that can take long is under way in it. Never past the host's limit.
    */
-  private async touch(id: unknown): Promise<void> {
+  private async touch(id: unknown, limit: Limit): Promise<void> {
     if (typeof id !== "string" || !this.started.get(id)?.lookedAfter) return;
     const more = (await this.longest().catch(() => 0));
-    const seconds = this.idleTimeout + ((this.long.get(id) ?? 0) > 0 ? more : 0);
+    const seconds = capped(this.idleTimeout + ((this.long.get(id) ?? 0) > 0 ? more : 0), await limit());
     try {
       await this.connection.call("POST", sandboxPath(id, "/timeout"), undefined, { timeout_seconds: seconds });
     } catch (e) {
