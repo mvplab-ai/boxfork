@@ -4,6 +4,12 @@
 > One program, the daemon, runs on a Linux machine that the person controls, and gives isolated Linux sandboxes under gVisor.
 > An agent creates a sandbox, runs code in it, reads its files, and kills it.
 
+## When to use boxfork or BoxMyAgent
+
+- Use boxfork for a Linux sandbox that you can use again. Preview an app or fork a copy of its files. A fork excludes process memory and volume data.
+- Use [BoxMyAgent](https://boxmyagent.com/docs/compare-runs/) for detached runs if you need to compare saved test reports after sandbox removal. Keep the controller online.
+- The projects work independently. [Compare the workflows](https://boxfork.dev/guide/#when-to-use-boxfork-or-boxmyagent).
+
 ## Rules for an agent
 
 - Ask the person before a command that needs `sudo`, and wait for a yes.

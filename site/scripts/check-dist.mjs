@@ -38,6 +38,11 @@ for (const file of pages) {
   const html = readFileSync(file, "utf8");
   const page = "/" + file.slice(dist.length + 1).replace(/index\.html$/, "");
 
+  // These entry points must still lead to the worked example on the other site.
+  if (["/", "/guide/", "/roadmap/"].includes(page) && !html.includes('href="https://boxmyagent.com/docs/compare-runs/"')) {
+    problems.push(`${page}: missing link to the BoxMyAgent comparison example`);
+  }
+
   for (const m of html.matchAll(/\s(?:href|src|poster)="([^"]*)"/g)) {
     const url = m[1].replace(/&amp;/g, "&");
     if (!url.startsWith("/") || url.startsWith("//")) {

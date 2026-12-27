@@ -9,6 +9,31 @@ The [tutorial](tutorial.md) does the same steps one by one.
 The [CLI reference](reference/cli.md), the [Python SDK reference](reference/python-sdk.md) and the [HTTP API reference](reference/http-api.md) give each flag, call and field.
 This page tells you how the features work together and what to expect from them.
 
+## When to use boxfork or BoxMyAgent
+
+Both projects run code on your own machines. You can use each project on its own.
+
+**Use boxfork if you need the sandbox again.** For example, you want to try two designs for a web app.
+
+1. Install the packages in one sandbox.
+2. [Fork the files](internals/snapshots-and-forks.md) into two sandboxes. Change one design in each copy.
+3. Start the web server in each copy. A fork does not copy processes or their memory.
+4. [Forward a port](#reach-a-port-in-a-sandbox) from each server to a different local port. Open both designs in your browser.
+
+A [pool](#sandboxes-kept-ready) keeps sandboxes ready for the next request.
+Use a [named volume](#volumes) for data that must stay after you remove a sandbox.
+A snapshot excludes the contents of a volume.
+
+**Use [BoxMyAgent](https://boxmyagent.com/) if you need the test reports after the sandboxes are gone.**
+For example, two agents propose different fixes for the same bug.
+
+1. Submit each fix as a detached run. Save the run IDs.
+2. Close the client after the controller accepts both runs. Keep the controller online.
+3. Use the IDs to [compare the saved reports](https://boxmyagent.com/docs/compare-runs/) before they expire.
+
+In boxfork, a [foreground command needs its client](#a-command-needs-its-client).
+If you start a program in the background, you must track its result yourself.
+
 ## In short
 
 - One command puts a coding agent in a fresh sandbox with a copy of your project.

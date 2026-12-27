@@ -9,6 +9,7 @@ All pages follow the writing rules in [STYLE.md](STYLE.md).
 
 | Your aim | Read these pages, in this order |
 |---|---|
+| Choose between a sandbox you can use again and a saved test report | [When to use boxfork or BoxMyAgent](guide.md#when-to-use-boxfork-or-boxmyagent) |
 | Learn boxfork step by step | [tutorial.md](tutorial.md) |
 | Host boxfork on your own machines | [self-hosting.md](self-hosting.md), then the page of the way that you choose |
 | Install boxfork and use it | [../README.md](../README.md), [install.md](install.md), [guide.md](guide.md), [reference/cli.md](reference/cli.md) |
