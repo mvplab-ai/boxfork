@@ -31,9 +31,17 @@ CPU and GPU sandboxes that you can snapshot and fork, on your own machine.
 
 </div>
 
-An AI agent writes code, and then it must run that code.
-With boxfork, the agent gets an isolated Linux sandbox for that code, on a machine that you own.
-One binary changes a Linux machine into a sandbox service.
+## When to use boxfork or BoxMyAgent
+
+**Use boxfork to work in a Linux sandbox.** Install packages once, [preview a web app](docs/guide.md#reach-a-port-in-a-sandbox) and try a change in a copy.
+A [fork](docs/internals/snapshots-and-forks.md) copies files. Start the app again in each copy.
+
+**Use [BoxMyAgent](https://boxmyagent.com/) to check which fix passed.** Submit two fixes to a controller that stays online.
+Save the run IDs, close the client and [compare the test reports](https://boxmyagent.com/docs/compare-runs/) after the sandboxes are gone.
+
+Each project works on its own. [Compare the two workflows](docs/guide.md#when-to-use-boxfork-or-boxmyagent).
+
+## Install boxfork
 
 The host is a Linux machine or a Linux VM.
 The installer needs root, and it sets up gVisor.
@@ -85,7 +93,7 @@ The name tells you what it does: a box, which is the sandbox, that you can fork.
 
 | Sandboxes | Speed and size |
 |---|---|
-| **Fork a sandbox that runs.** Prepare an environment one time, then copy it. An agent can try four solutions in parallel from the same state. | **A new sandbox in 1.5 ms.** A pool keeps sandboxes started. A command in a sandbox took 4 ms. |
+| **Fork the files of a sandbox.** Prepare an environment once. Give each agent a separate copy of the files. | **A new sandbox in 1.5 ms.** A pool keeps sandboxes started. A command in a sandbox took 4 ms. |
 | **Strong isolation.** Each sandbox runs under [gVisor](https://gvisor.dev), which gives it a kernel of its own in user space. [Security model](#security-model) says what that protects. | **A whole GPU for a sandbox.** `gpu=1` gives an NVIDIA GPU, with a check when the sandbox starts. |
 | **One binary.** There is no Kubernetes, no database and no account. One command installs it. | **Kubernetes, when one machine is too small.** An operator moves sandboxes with their files when a node drains. |
 | **Reset for RL.** `sandbox.reset(snapshot)` puts the files back in 64 ms from a pool, with the same ID. | **Free and open.** The licence is Apache-2.0. There is no licence key and no telemetry. |

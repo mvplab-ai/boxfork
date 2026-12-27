@@ -9,6 +9,16 @@ The project board "boxfork roadmap" shows the same items with their status.
 
 If you want to work on an item, write a comment on its issue first. See [CONTRIBUTING.md](CONTRIBUTING.md).
 
+## Which project fits your work?
+
+**boxfork** helps you prepare a Linux sandbox and use it again.
+You can [preview an app](docs/guide.md#reach-a-port-in-a-sandbox) and [fork its files](docs/internals/snapshots-and-forks.md) today.
+The open items include [size limits for volumes](https://github.com/mvplab-ai/boxfork/issues/34) and [volume tools for agents](https://github.com/mvplab-ai/boxfork/issues/35).
+
+**[BoxMyAgent](https://boxmyagent.com/)** is a separate project for jobs that you can follow by run ID.
+If you need to [compare two fixes](https://boxmyagent.com/docs/compare-runs/) after the sandboxes are gone, start there.
+The [guide](docs/guide.md#when-to-use-boxfork-or-boxmyagent) shows both workflows.
+
 ## The stages
 
 | Stage | Goal | State |

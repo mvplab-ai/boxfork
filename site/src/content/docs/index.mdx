@@ -3,11 +3,11 @@ title: boxfork
 head:
   - tag: title
     content: 'boxfork: the open-source sandbox for AI agents'
-description: The open-source AI sandbox for agents. CPU and GPU sandboxes that you can snapshot and fork, on your own machine.
+description: Give agents reusable Linux sandboxes on your own CPU or GPU host. Preview an app, fork its files and see when to use BoxMyAgent for test reports.
 template: splash
 hero:
   title: A sandbox for each agent. Fork it like a file.
-  tagline: '<a href="https://github.com/mvplab-ai/boxfork#boxfork-and-the-other-choices">A self-hosted alternative to E2B, Modal and Daytona.</a><br>boxfork is an open-source sandbox service for AI agents. One binary changes a Linux machine into isolated CPU and GPU sandboxes that you can snapshot and fork.'
+  tagline: 'Give an agent a Linux sandbox on your own hardware. Install packages once, preview a web app and fork the files for the next idea.<br><a href="/guide/#when-to-use-boxfork-or-boxmyagent">When to use boxfork or BoxMyAgent</a>'
   actions:
     - text: Quickstart in 5 minutes
       link: /start/quickstart/
@@ -36,15 +36,16 @@ The command installs boxfork on a Linux machine. Your laptop needs only a client
 
 <section class="bf-screen">
 
-## An agent must run the code that it writes
+## What do you need to keep?
 
-A model writes code, and then the code must run somewhere.
-The code can be incorrect. A prompt from an attacker can make it hostile.
-Thus the code must run on a machine that it can damage without risk to your data.
+**The workspace.** Use boxfork to [preview two designs](/guide/#reach-a-port-in-a-sandbox) in your browser.
+[Fork the files](/concepts/snapshot-and-fork/) of one sandbox and start a server in each copy.
+Each server starts with fresh memory.
 
-That machine is a sandbox. boxfork gives one to each agent, on your own hardware.
-Hosted services such as E2B, Modal and Daytona give the same kind of sandbox, but on their computers.
-With boxfork, your code and your data stay on your machine.
+**The test reports.** Use [BoxMyAgent](https://boxmyagent.com/) to [compare two fixes](https://boxmyagent.com/docs/compare-runs/).
+Keep the controller online. Use the run IDs to get the saved reports after the sandboxes are gone.
+
+Each project works on its own. [Compare boxfork with E2B, Modal and Daytona](https://github.com/mvplab-ai/boxfork#boxfork-and-the-other-choices).
 
 </section>
 
