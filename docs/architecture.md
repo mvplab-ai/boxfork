@@ -1326,8 +1326,8 @@ Source: [internal/sandbox/snapshot.go](../internal/sandbox/snapshot.go), [intern
 
 ### gVisor first, and a plain container as a marked fallback
 
-- **Choice.** With `--isolation auto`, `Detect` uses `runsc` if a trial container really runs with it, and if not, the sandboxes are plain containers. With `--isolation gvisor`, the daemon does not start without gVisor.
-- **Reason.** The daemon must work on each Linux machine with Docker, but gVisor is not installed on each machine.
+- **Choice.** With `--isolation gvisor`, the default, `Detect` uses `runsc` if a trial container really runs with it, and if not, the daemon does not start. `detectIsolation` in [cmd/boxfork/main.go](../cmd/boxfork/main.go) adds what to do on Linux and on macOS. With `--isolation auto`, the sandboxes are then plain containers, with a warning. Plain containers come only from a flag that a person gives ([decision 49](decisions.md)).
+- **Reason.** A person who does not read the log must not get a plain container. A person who wants plain containers, for example on a Mac, names them.
 - **Reason for the trial.** An engine can list a runtime that is not installed, or can run the container with a different runtime. Thus `tryRuntime` and `boot` read the runtime back from `Engine.Inspect`.
 - **Cost.** A plain container shares the kernel of the machine, so it is safe only for code that you trust.
 - **Mark of the fallback.** Each sandbox has the field `isolation` with `gvisor` or `container`, and `GET /v1/info` has the same field. The daemon writes a warning at its start.

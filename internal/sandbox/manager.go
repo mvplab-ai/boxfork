@@ -490,7 +490,7 @@ func Detect(ctx context.Context, eng engine.Engine, want, image, mark string, he
 	}
 	if !info.HasRuntime("runsc") {
 		if required {
-			return Detection{}, fmt.Errorf("gVisor was required but the container engine has no \"runsc\" runtime (it offers: %s)", strings.Join(info.Runtimes, ", "))
+			return Detection{}, &NoGVisorError{Reason: fmt.Sprintf("the container engine has no \"runsc\" runtime (it offers: %s)", strings.Join(info.Runtimes, ", "))}
 		}
 		return plain, nil
 	}
@@ -500,13 +500,19 @@ func Detect(ctx context.Context, eng engine.Engine, want, image, mark string, he
 	}
 	if reason != "" {
 		if required {
-			return Detection{}, fmt.Errorf("gVisor was required, and the container engine lists a \"runsc\" runtime, but it is not usable: %s", reason)
+			return Detection{}, &NoGVisorError{Reason: "the container engine lists a \"runsc\" runtime, but it is not usable: " + reason}
 		}
 		plain.Note = "the container engine lists a \"runsc\" runtime, but it is not usable: " + reason
 		return plain, nil
 	}
 	return Detection{Runtime: "runsc", Isolation: IsolationGVisor}, nil
 }
+
+// NoGVisorError is the answer of Detect when gVisor was required and does
+// not work on the engine. Reason says why.
+type NoGVisorError struct{ Reason string }
+
+func (e *NoGVisorError) Error() string { return "gVisor was required, and " + e.Reason }
 
 // DetectTrusted picks the runtime of a trusted sandbox for --allow-trusted:
 // the engine's default where that is a plain runtime, and runc where the

@@ -55,6 +55,7 @@ Do not delete an old record. If a decision changes, add a new record and set the
 | 46 | A daemon does not delete a volume that another daemon made, and the ownership of volumes waits | Accepted on 14 December 2026 |
 | 47 | A sandbox of the process isolation mode ends with one kill as its own user, and a removal that leaves a process fails | Accepted on 14 December 2026 |
 | 48 | The tools give a model the trusted level only when the person turns it on in the client | Accepted on 26 December 2026 |
+| 49 | A daemon gives plain containers only when a person names them | Accepted on 27 December 2026 |
 
 ## 1. Sandboxes for agents first, open source, on your own machine
 
@@ -2466,3 +2467,34 @@ A person asked if the level can be for the CLI only, and not for MCP ([#217](htt
 
 **What it does not stop.** The rule is in the client. A program with the API key can ask the daemon directly, for example a model that has a shell and the key.
 A real boundary needs a second key for which the daemon refuses the level. That is part of [#39](https://github.com/mvplab-ai/boxfork/issues/39).
+
+## 49. A daemon gives plain containers only when a person names them
+
+**Context.** Before release 0.6.0, the default of `--isolation` was `auto`.
+Where gVisor did not work, the daemon wrote a warning to its log and made each sandbox a plain container.
+On a Mac this is always the case, because gVisor does not run on macOS.
+On Linux it is the case when `runsc` is missing or does not work.
+
+A person who ran agents on a Mac said that this fallback is the first thing that such a person meets ([#216](https://github.com/mvplab-ai/boxfork/issues/216)).
+A person who does not read the log then runs code on a shared kernel and does not know it.
+
+**Decision.**
+
+- The default of `--isolation` is `gvisor`. Where gVisor does not work, the daemon does not start.
+- The error says why gVisor does not work and what to do. On Linux, it names the installer of gVisor and `--isolation container`. On macOS, it names a daemon on a Linux machine with the Mac as its client, and `--isolation container`.
+- `--isolation container` and `--isolation auto` stay. A person who wants plain containers names one of them.
+- The installer and the first-boot script write `gvisor` for a new machine. A machine whose settings file has `auto` keeps it, because the installer keeps each setting, and the installer gives a warning that names `--isolation gvisor`.
+
+**Reason.**
+
+- A weaker isolation must be a choice that a person makes, not a line in a log. Decision 48 has the same rule for the trusted level of one sandbox.
+- The installer sets up gVisor, so a machine that it set up does not change.
+- On a Mac, one flag gives the behavior of before. The cost is one failed start, and its error gives the flag.
+
+**Not selected.**
+
+- A clearer warning only. A warning is still a line that a person can miss.
+- A Linux VM with gVisor on the Mac, set up by one command. It is a good later step, but it needs a guide and a proof on Macs with an Intel chip and on Docker Desktop. Only a Mac with an Apple chip and Podman ran gVisor in this project.
+- Wait for the microVM backend ([#37](https://github.com/mvplab-ai/boxfork/issues/37)). It does not help a person who tries boxfork now.
+
+**What changes for a person who upgrades.** A daemon that was started without `--isolation`, on a host where gVisor does not work, does not start after the upgrade. Add `--isolation container` or `--isolation auto` to keep the behavior of before.

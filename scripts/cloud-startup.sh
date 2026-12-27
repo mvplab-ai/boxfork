@@ -53,7 +53,7 @@ if [ -n "$BOXFORK_TLS_DOMAIN" ]; then
 else
 	export BOXFORK_LISTEN="${BOXFORK_LISTEN:-127.0.0.1:7070}"
 fi
-export BOXFORK_ISOLATION="${BOXFORK_ISOLATION:-auto}"
+export BOXFORK_ISOLATION="${BOXFORK_ISOLATION:-gvisor}"
 export BOXFORK_EXTRA_ARGS="${BOXFORK_EXTRA_ARGS:-}"
 
 ROOT="${BOXFORK_INSTALL_ROOT:-}" # empty, except in this script's tests

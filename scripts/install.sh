@@ -105,8 +105,9 @@ Options:
                            is refused without a checksum
   --listen <host:port>     address the API listens on (default 127.0.0.1:7070,
                            this machine only)
-  --isolation <mode>       auto (gVisor if it works), gvisor (required) or
-                           container (shared kernel, trusted code only)
+  --isolation <mode>       gvisor (default: the daemon needs gVisor),
+                           container (shared kernel, trusted code only) or
+                           auto (gVisor if it works, else plain containers)
   --tls-cert <file>        serve the API over HTTPS with this certificate
   --tls-key <file>         (PEM, with its chain) and this private key; give
                            both, as full paths
@@ -371,8 +372,13 @@ elif [ "$NO_TLS" = yes ] && [ -n "$LISTEN_BEFORE_TLS" ]; then
 	LISTEN_BEFORE_TLS=""
 	MOVED=back
 fi
+ISOLATION_GIVEN="$ISOLATION"
 [ -n "$ISOLATION" ] || ISOLATION="$(setting BOXFORK_ISOLATION)"
-[ -n "$ISOLATION" ] || ISOLATION=auto
+# A run before release 0.6.0 saved auto, its default then. A run again keeps
+# the setting, and says how to move to the default of now.
+KEPT_AUTO=no
+[ -n "$ISOLATION_GIVEN" ] || [ "$ISOLATION" != auto ] || KEPT_AUTO=yes
+[ -n "$ISOLATION" ] || ISOLATION=gvisor
 [ -n "$EXTRA_ARGS_SET" ] || EXTRA_ARGS="$(setting BOXFORK_EXTRA_ARGS)"
 if [ -z "$TLS_SET" ]; then
 	TLS_CERT="$(setting BOXFORK_TLS_CERT)"
@@ -748,14 +754,17 @@ kernel_at_least() {
 
 install_gvisor() {
 	step "gVisor"
+	if [ "$KEPT_AUTO" = yes ] && [ "$ENGINE_ONLY" = no ]; then
+		warn "This machine keeps --isolation auto from an earlier install: where gVisor stops working, its sandboxes become plain containers on this machine's kernel. To make the daemon refuse to start then, run this again with --isolation gvisor, the default of new installs."
+	fi
 	if [ "$ISOLATION" = container ]; then
 		say "Skipped: --isolation container was chosen. Sandboxes will share this machine's kernel; run only code you trust."
 		return 0
 	fi
 	if ! have runsc; then
 		if [ "$INSTALL_GVISOR" != yes ]; then
-			if [ "$ISOLATION" = gvisor ]; then
-				die "gVisor is not installed, --no-gvisor was given, and --isolation gvisor requires it."
+			if [ "$ISOLATION" = gvisor ] && [ "$ENGINE_ONLY" = no ]; then
+				die "gVisor is not installed, --no-gvisor was given, and --isolation gvisor, the default, requires it. For code that you trust only, add --isolation container: sandboxes then share this machine's kernel."
 			fi
 			warn "gVisor is not installed and --no-gvisor was given: sandboxes will share this machine's kernel. Run only code you trust."
 			return 0
@@ -817,7 +826,7 @@ install_gvisor() {
 		say "Docker now has the \"runsc\" runtime, with: $*"
 	else
 		GVISOR_MISSING=yes
-		warn "gVisor was set up but Docker does not list the \"runsc\" runtime. Until it does, sandboxes share this machine's kernel (or, with --isolation gvisor, do not start). Check \"docker info\" and /etc/docker/daemon.json, then run this again."
+		warn "gVisor was set up but Docker does not list the \"runsc\" runtime. Until it does, the daemon does not start (or, with --isolation container or auto, sandboxes share this machine's kernel). Check \"docker info\" and /etc/docker/daemon.json, then run this again."
 	fi
 }
 

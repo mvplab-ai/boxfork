@@ -6,6 +6,21 @@ The notes of each release on [GitHub Releases](https://github.com/mvplab-ai/boxf
 
 To upgrade a machine, run the install command again. [docs/self-hosting.md](docs/self-hosting.md#upgrade) gives the steps.
 
+## Unreleased
+
+These changes are planned for release 0.6.0.
+
+Read this item before you upgrade:
+
+- A daemon started without `--isolation` now needs gVisor. Where gVisor does not work, as on a Mac, the daemon does not start.
+  To keep plain containers there, add `--isolation container`, or `--isolation auto` for the fallback of before. A machine that the installer set up keeps the setting that its file has. See "Changed".
+
+### Changed
+
+- The default of `boxfork serve --isolation` is `gvisor`, not `auto` ([#216](https://github.com/mvplab-ai/boxfork/issues/216), decision 49).
+  A daemon gives plain containers only when a person names them, and its error says what to do on Linux and on macOS.
+  The installer and `cloud-startup.sh` write `gvisor` for a new machine. A run of the installer on a machine whose settings have `auto` keeps it, and gives a warning.
+
 ## 0.5.1 - 26 December 2026
 
 Read this item before you upgrade:

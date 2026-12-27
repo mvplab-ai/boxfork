@@ -937,9 +937,15 @@ mode /usr/share/keyrings/gvisor-archive-keyring.gpg "-rw-r--r--"; mode /etc/apt/
 mode /etc/boxfork/boxfork.env "-rw-r--r--"; mode /usr/local/bin/boxfork "-rwxr-xr-x"
 done_t
 
-t "no gVisor, told not to install it: a warning, and the install goes on"
+t "no gVisor, told not to install it: the default needs gVisor, so nothing is installed"
 with_docker; with_systemd; make_boxfork "$M/boxfork"
 install --from "$M/boxfork" --no-gvisor
+refused; says "--isolation gvisor, the default, requires it"; says "--isolation container"; absent /usr/local/bin/boxfork
+done_t
+
+t "no gVisor, told not to install it, and auto chosen: a warning, and the install goes on"
+with_docker; with_systemd; make_boxfork "$M/boxfork"
+install --from "$M/boxfork" --no-gvisor --isolation auto
 status 0; says "Warnings from this run"; exists /usr/local/bin/boxfork
 # Said where it happens, and again at the end where it is not scrolled past.
 said 2 "sandboxes will share this machine's kernel"
@@ -949,7 +955,18 @@ done_t
 t "no gVisor, told not to install it, and gVisor required"
 with_docker; with_systemd; make_boxfork "$M/boxfork"
 install --from "$M/boxfork" --no-gvisor --isolation gvisor
-refused; says "--isolation gvisor requires it"; absent /usr/local/bin/boxfork
+refused; says "--isolation gvisor, the default, requires it"; absent /usr/local/bin/boxfork
+done_t
+
+t "a machine whose earlier install saved auto keeps it, and is told how to move to gvisor"
+usual
+install --from "$M/boxfork"
+printf '%s\n' 'BOXFORK_LISTEN=127.0.0.1:7070' 'BOXFORK_ISOLATION=auto' >"$M/root/etc/boxfork/boxfork.env"
+: >"$M/calls"
+install --from "$M/boxfork"
+status 0; file_has /etc/boxfork/boxfork.env "BOXFORK_ISOLATION=auto"; says "keeps --isolation auto from an earlier install"; says "--isolation gvisor"
+install --from "$M/boxfork" --isolation gvisor
+status 0; file_has /etc/boxfork/boxfork.env "BOXFORK_ISOLATION=gvisor"; says_not "keeps --isolation auto"
 done_t
 
 t "isolation container: gVisor is left alone"
@@ -1214,7 +1231,7 @@ done_t
 t "by default the API is for this machine only, and the tunnel is shown"
 usual
 install --from "$M/boxfork"
-status 0; file_has /etc/boxfork/boxfork.env "BOXFORK_LISTEN=127.0.0.1:7070"; file_has /etc/boxfork/boxfork.env "BOXFORK_ISOLATION=auto"
+status 0; file_has /etc/boxfork/boxfork.env "BOXFORK_LISTEN=127.0.0.1:7070"; file_has /etc/boxfork/boxfork.env "BOXFORK_ISOLATION=gvisor"
 says "ssh -N -L 7070:127.0.0.1:7070"; says_not "plain HTTP"
 done_t
 
@@ -1291,14 +1308,14 @@ with_docker; with_runsc; make_boxfork "$M/boxfork"; with_cert
 stub pkill 'exit 0'
 install --from "$M/boxfork" --listen 0.0.0.0:8443 --tls-cert "$M/box.pem" --tls-key "$M/box.key" --extra-args "--max-sandboxes 4"
 status 0; exists /etc/systemd/system/boxfork.service; says "systemd is not running here"; not_called "boxfork create"
-said 3 "boxfork serve --listen 0.0.0.0:8443 --isolation auto --data-dir /var/lib/boxfork --tls-cert $M/box.pem --tls-key $M/box.key --max-sandboxes 4"
+said 3 "boxfork serve --listen 0.0.0.0:8443 --isolation gvisor --data-dir /var/lib/boxfork --tls-cert $M/box.pem --tls-key $M/box.key --max-sandboxes 4"
 says_not "The API is served over HTTPS"; says_not "journalctl"; says "once systemd runs it: /etc/boxfork/boxfork.env"
 done_t
 
 t "plain settings, no service: the command to run has no HTTPS in it"
 usual
 install --from "$M/boxfork" --no-service
-status 0; says "    boxfork serve --listen 127.0.0.1:7070 --isolation auto --data-dir /var/lib/boxfork"; says_not "--tls-cert"
+status 0; says "    boxfork serve --listen 127.0.0.1:7070 --isolation gvisor --data-dir /var/lib/boxfork"; says_not "--tls-cert"
 done_t
 
 # ------------------------------------------------------- again, and removal
@@ -1920,7 +1937,7 @@ usual; a_release
 startup RELEASE=https://releases.example.com/v1/
 status 0; exists /usr/local/bin/boxfork; exists /etc/systemd/system/boxfork.service
 file_has /etc/boxfork/boxfork.env "BOXFORK_LISTEN=127.0.0.1:7070"
-file_has /etc/boxfork/boxfork.env "BOXFORK_ISOLATION=auto"
+file_has /etc/boxfork/boxfork.env "BOXFORK_ISOLATION=gvisor"
 file_has /var/log/boxfork-install.log "A sandbox was created, ran a command and was removed."
 says "installed; the API key is in /var/lib/boxfork/api-key"; says_not "with warnings"
 called "curl https://releases.example.com/v1/install.sh"

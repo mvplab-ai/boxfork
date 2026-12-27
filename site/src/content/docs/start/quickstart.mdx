@@ -47,7 +47,7 @@ import { Steps, Aside, Tabs, TabItem } from '@astrojs/starlight/components';
 <TabItem label="Mac, or from the source">
 
 <Aside type="caution">
-Without gVisor, a sandbox is a plain container. Run only code that you trust in a plain container. gVisor does not run on a Mac.
+gVisor does not run on a Mac, so a daemon there starts only with `--isolation container`. Each sandbox is then a plain container. Run only code that you trust in a plain container. For code that you do not trust, use the Mac as the client of a daemon on Linux.
 </Aside>
 
 <Steps>
@@ -67,10 +67,10 @@ Without gVisor, a sandbox is a plain container. Run only code that you trust in 
    export DOCKER_HOST=unix://$(podman machine inspect --format '{{.ConnectionInfo.PodmanSocket.Path}}')
    ```
 
-3. Start the daemon, and keep its terminal open:
+3. Start the daemon, and keep its terminal open. On a Mac, the daemon needs `--isolation container`:
 
    ```sh
-   ./bin/boxfork serve
+   ./bin/boxfork serve --isolation container
    ```
 
    On the first start, the daemon prints an API key one time. The CLI on the same machine finds the key itself.
