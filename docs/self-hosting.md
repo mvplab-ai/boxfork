@@ -330,7 +330,7 @@ The service reads them from `/etc/boxfork/boxfork.env`:
 | Setting | Installer option | Default |
 |---|---|---|
 | `BOXFORK_LISTEN` | `--listen` | `127.0.0.1:7070` |
-| `BOXFORK_ISOLATION` | `--isolation` | `auto` |
+| `BOXFORK_ISOLATION` | `--isolation` | `gvisor` |
 | `BOXFORK_TLS_CERT` | `--tls-cert` | empty: plain HTTP |
 | `BOXFORK_TLS_KEY` | `--tls-key` | empty: plain HTTP |
 | `BOXFORK_EXTRA_ARGS` | `--extra-args` | empty |
@@ -360,7 +360,7 @@ The rows `--listen`, `--isolation`, `--tls-cert`, `--tls-domain` and `--extra-ar
 | Setting | Default | What it does |
 |---|---|---|
 | `--listen <host:port>` | `127.0.0.1:7070` | The address of the API. The default address is open only to the machine itself. |
-| `--isolation <mode>` | `auto` | With `gvisor`, the daemon does not start without gVisor. With `auto`, it uses plain containers and writes a warning where gVisor does not work. `container` is for code that you trust only. `process` is for a container that you rent, for your own code only, and `auto` never selects it. |
+| `--isolation <mode>` | `gvisor` | With `gvisor`, the daemon does not start without gVisor. With `auto`, it uses plain containers and writes a warning where gVisor does not work. `container` is for code that you trust only. `process` is for a container that you rent, for your own code only, and `auto` never selects it. |
 | `--pass-env <name>` | none | With `--isolation process`: a variable of the environment of the daemon that each sandbox gets as well, beside `PATH`, `LD_LIBRARY_PATH` and the `NVIDIA_*` and `CUDA_*` variables. You can give it more than one time. |
 | `--tls-cert <file>`, `--tls-key <file>` | none: plain HTTP | The certificate with its chain and its private key, in PEM format, to serve the API over HTTPS. |
 | `--tls-domain <name>` | none | Get a certificate for the name with certbot, and serve the API over HTTPS with it on `0.0.0.0:443`. Also `--tls-email` and `--tls-acme-server`. See [Over HTTPS](install.md#over-https). |
@@ -418,7 +418,7 @@ Their containers continue to run, and you must remove them by hand. See [The con
 |---|---|---|
 | The API key | `/var/lib/boxfork/api-key` | The key. The daemon makes a new key at its first start, and each client must get the new key. |
 | The state file | `/var/lib/boxfork/state.json` | The records of the snapshots and the pools. The images of the snapshots stay in Docker, but the daemon does not know them. |
-| The settings | `/etc/boxfork/boxfork.env` | The settings. A new installation writes the defaults: the API on `127.0.0.1:7070`, the isolation `auto`, no HTTPS and no extra flags. |
+| The settings | `/etc/boxfork/boxfork.env` | The settings. A new installation writes the defaults: the API on `127.0.0.1:7070`, the isolation `gvisor`, no HTTPS and no extra flags. |
 | The images of the snapshots | `docker images boxfork-snapshot` | The snapshots. At its start, the daemon drops each snapshot record whose image is gone, and each pool of such a snapshot. |
 | The volumes | `docker volume ls --filter label=boxfork.managed=true` | The data on the volumes. A suspended sandbox that mounts a lost volume cannot wake, and its calls fail with `sandbox_stuck`. |
 
@@ -585,7 +585,7 @@ These items come from that page and from [install.md](install.md). Each item giv
   See [Keep gVisor current](security.md#keep-gvisor-current).
 - **Know what a plain container means.** Without gVisor, a sandbox uses the kernel of the machine, and a defect in that kernel is a way out.
   Run `boxfork info`, and make sure that the line `isolation` shows `gvisor`.
-  With `--isolation auto`, the daemon only writes a warning. Use `--isolation gvisor` for code that you do not trust.
+  The default `--isolation gvisor` does not start without gVisor. With `--isolation auto`, the daemon only writes a warning, so do not use it for code that you do not trust.
   See [The isolation](security.md#the-isolation).
 - **Make a machine image only after you delete the key.** An image of the machine contains the API key.
   Before you make the image, run `sudo systemctl stop boxfork` and `sudo rm /var/lib/boxfork/api-key`.

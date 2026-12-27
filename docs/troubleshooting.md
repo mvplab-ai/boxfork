@@ -141,8 +141,9 @@ A daemon of 0.4.1 or earlier also removes the sandbox containers of the other da
 |---|---|---|
 | `cannot reach the container engine at` | The engine does not run, or its socket has a different path. | See [The engine socket is not found](#the-engine-socket-is-not-found). |
 | `unsupported engine address` | The address in `--docker-host` or `DOCKER_HOST` does not start with `unix://` or `tcp://`. | Correct the address. |
-| `gVisor was required but the container engine has no "runsc" runtime` | The daemon runs with `--isolation gvisor`, and the engine has no `runsc` runtime. | See [gVisor is not used](#gvisor-is-not-used). |
+| `gVisor was required, and the container engine has no "runsc" runtime` | The daemon runs with `--isolation gvisor`, which is the default from release 0.6.0, and the engine has no `runsc` runtime. | See [gVisor is not used](#gvisor-is-not-used). |
 | `gVisor was required, and the container engine lists a "runsc" runtime, but it is not usable` | The daemon runs with `--isolation gvisor`, and the trial container did not run under gVisor. | See [gVisor is not used](#gvisor-is-not-used). |
+| `gVisor does not run on macOS, so this daemon does not start` | The daemon runs on a Mac without `--isolation container`. | Use the Mac as the client of a daemon on Linux. Or, for code that you trust only, start the daemon with `--isolation container`. |
 | `could not check whether gVisor works` | The daemon could not do its trial with gVisor. For example, the engine could not pull the default image. | Make sure that the engine can pull the image of `--default-image`. The default is `ubuntu:24.04`. |
 | `the API key file ... can be read by other users of this machine` | Other users can read the file `api-key`. | Run the `chmod 600` command that the message gives. |
 | `the API key in ... is too short to be safe` | The key in the file `api-key` has fewer than 16 characters. | Delete the file. The daemon makes a new key at its start. Give the new key to each client. |
@@ -203,12 +204,13 @@ The code is `NewDocker` in [internal/engine/docker.go](../internal/engine/docker
 
 ### gVisor is not used
 
-`boxfork info` shows `isolation` `container` because the daemon found no gVisor that works at its start, so each new sandbox is a plain container.
+With `--isolation gvisor`, which is the default from release 0.6.0, a daemon that finds no gVisor that works at its start does not start.
+With `--isolation auto`, the daemon writes a warning and continues, and `boxfork info` shows `isolation` `container`: each new sandbox is a plain container.
 With gVisor, the system calls of a sandbox do not go directly to the kernel of the host. A plain container does not give this protection.
-With `--isolation auto`, which is the default, the daemon then only writes a warning and continues.
 
 You see one or more of these symptoms:
 
+- The daemon does not start, and its error starts with `gVisor was required`.
 - `boxfork info` shows `isolation` `container`.
 - The log has the warning `gVisor is not in use: sandboxes share the host kernel. Run only code you trust, or install gVisor (runsc).`
 - The log has a warning that starts with `the container engine lists a "runsc" runtime, but it is not usable:`. The reason follows it.
@@ -227,7 +229,7 @@ These are the possible causes:
 | The engine refused the trial container. | The reason in the log is the error of the engine. |
 
 1. Run `boxfork info`, and read the line `isolation`.
-2. If the daemon runs with `--isolation container`, change the value to `auto` or `gvisor`.
+2. If the daemon runs with `--isolation container` or `--isolation auto`, change the value to `gvisor`.
 3. Run `docker info`. Find `runsc` in the list of runtimes.
 4. If `runsc` is not in the list, run the installer again with the same `--from` archive.
 5. If `runsc` is in the list, read the reason in the log. Correct the cause.

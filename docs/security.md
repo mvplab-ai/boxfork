@@ -1516,7 +1516,8 @@ This list is as important as the lists above: each item is a gap that boxfork do
   The permission is for the whole daemon, and no key, client or model has a setting of its own.
   See [The trusted level of one sandbox](#the-trusted-level-of-one-sandbox).
 - **The fallback to plain containers.** With `--isolation auto`, a host where gVisor does not work runs sandboxes on the host kernel.
-  A defect in the kernel is then a way out of the sandbox, and the daemon only writes a warning and starts. Use `--isolation gvisor` to make the daemon refuse.
+  A defect in the kernel is then a way out of the sandbox, and the daemon only writes a warning and starts. From release 0.6.0, the default is `--isolation gvisor`, which refuses to start there ([decision 49](decisions.md)).
+  A machine that an earlier installer set up keeps `auto` in `/etc/boxfork/boxfork.env` until you run the installer again with `--isolation gvisor`.
 - **The GPU driver.** A sandbox with a GPU sends calls to the NVIDIA driver in the host kernel.
   With gVisor, the installer switches on the `nvproxy` function of `runsc` for this.
   A defect in the driver is then a way out of the sandbox, and nobody tested this surface for this project.

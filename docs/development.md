@@ -119,7 +119,7 @@ The daemon does not read the contexts of the `docker` command.
 
 1. Make sure that Docker runs. The command `docker info` must give an answer.
 2. Run `make build`.
-3. Run `./bin/boxfork serve`.
+3. Run `./bin/boxfork serve`. Without gVisor, as on a Mac, the daemon does not start: run `./bin/boxfork serve --isolation container` for code that you trust.
 4. Copy the API key that the daemon prints. The daemon shows the key only at the first start.
 5. Keep this terminal open. The daemon writes its log there.
 
@@ -136,7 +136,7 @@ Podman gives an API that is compatible with the Docker Engine API.
 1. Start the Podman machine: `podman machine start`.
 2. Read the path of the socket: `podman machine inspect --format '{{.ConnectionInfo.PodmanSocket.Path}}'`.
 3. Set the variable: `export DOCKER_HOST=unix://<the path from step 2>`.
-4. Run `./bin/boxfork serve`.
+4. Run `./bin/boxfork serve --isolation container`. The Podman machine has no gVisor, so the default `--isolation gvisor` does not start.
 
 With Podman, expect these differences. They come from the engine, not from a defect in the daemon.
 

@@ -286,8 +286,16 @@ If a browser downloaded the archive, use one of these ways:
 
 #### The daemon on a Mac
 
-The program for macOS also has `boxfork serve`, as a build from the source has. On a Mac, the daemon runs each sandbox as a plain container in Docker or Podman, because gVisor does not run on macOS.
-A plain container shares the kernel of the Linux VM of Docker or Podman. Use that daemon for development and for code that you trust only.
+The program for macOS also has `boxfork serve`, as a build from the source has.
+On macOS, gVisor does not run. So a daemon on a Mac starts only with `--isolation container`:
+
+```sh
+boxfork serve --isolation container
+```
+
+Each sandbox is then a plain container in Docker or Podman. A plain container shares the kernel of the Linux VM of Docker or Podman. Use that daemon for development and for code that you trust only.
+Without the flag, the daemon stops with `gVisor does not run on macOS`.
+The error gives two ways: a daemon on a Linux machine with the Mac as its client, or `--isolation container`.
 On a Mac, `--isolation process` stops with `the process isolation mode needs Linux on amd64 or arm64`.
 
 ## Serving the API to other machines

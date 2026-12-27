@@ -40,7 +40,7 @@ Write a duration with a number and a unit, for example `30s`, `15m` or `2h`.
 
 | Flag | Default | Meaning |
 |---|---|---|
-| `--isolation <mode>` | `auto` | `auto`, `gvisor`, `container` or `process`. See [Isolation](#isolation). |
+| `--isolation <mode>` | `gvisor` | `gvisor`, `container`, `auto` or `process`. See [Isolation](#isolation). |
 | `--allow-trusted` | off | Permit a request to ask for a trusted sandbox: a plain container without gVisor and without Linux capabilities. See [Trusted sandboxes](#trusted-sandboxes). |
 | `--default-image <image>` | `ubuntu:24.04` | The image for a sandbox that names none. |
 | `--default-timeout <duration>` | `5m` | The life of a sandbox that sets none. The value must be more than zero. |
@@ -148,8 +148,8 @@ At start, a daemon removes each sandbox container with its own mark that is not 
 
 | Mode | What the daemon does |
 |---|---|
-| `auto` | Use gVisor if it works. If not, use plain containers and write a warning to the log. |
-| `gvisor` | Use gVisor. If gVisor does not work, the daemon does not start. |
+| `gvisor` | The default from release 0.6.0. Use gVisor. If gVisor does not work, the daemon does not start, and its error says what to do on that kind of machine. |
+| `auto` | Use gVisor if it works. If not, use plain containers and write a warning to the log. It was the default before release 0.6.0. |
 | `container` | Use plain containers. Sandboxes share the kernel of the host. Run only code that you trust. |
 | `process` | Make no container. A sandbox is a folder and a Linux user of its own. Run only your own code. See [The process mode](#the-process-mode). |
 
@@ -516,7 +516,7 @@ The installer writes five settings of the service and two lines for itself to `/
 | Setting | Installer option | Default | Meaning |
 |---|---|---|---|
 | `BOXFORK_LISTEN` | `--listen` | `127.0.0.1:7070` | The value of `boxfork serve --listen`. |
-| `BOXFORK_ISOLATION` | `--isolation` | `auto` | The value of `boxfork serve --isolation`. |
+| `BOXFORK_ISOLATION` | `--isolation` | `gvisor` | The value of `boxfork serve --isolation`. A run of the installer on a machine whose file has `auto` keeps it, and gives a warning. |
 | `BOXFORK_TLS_CERT` | `--tls-cert` | empty | The certificate file. Empty means plain HTTP. |
 | `BOXFORK_TLS_KEY` | `--tls-key` | empty | The private key file. Empty means plain HTTP. |
 | `BOXFORK_EXTRA_ARGS` | `--extra-args` | empty | More flags for `boxfork serve`, written as on a command line. |
@@ -532,7 +532,7 @@ The file that a first installation writes:
 #boxfork# A line further down that sets one of these again is taken as the
 #boxfork# value in force and folded into its line here at the next install.
 BOXFORK_LISTEN=127.0.0.1:7070
-BOXFORK_ISOLATION=auto
+BOXFORK_ISOLATION=gvisor
 #boxfork# The certificate and key the API is served with over HTTPS; empty for plain HTTP.
 #boxfork# The daemon reads them again when they change, as when certbot renews them.
 BOXFORK_TLS_CERT=

@@ -31,6 +31,28 @@ import (
 	"boxfork/internal/sandbox"
 )
 
+// defaultIsolation is the isolation of a daemon started without
+// --isolation. Plain containers are never the default: a person selects
+// them by name (decision 49).
+const defaultIsolation = sandbox.IsolationGVisor
+
+// detectIsolation is sandbox.Detect, and where gVisor was required and does
+// not work, an error that says what the person can do on this kind of machine.
+func detectIsolation(ctx context.Context, eng engine.Engine, want, image, mark, goos string) (sandbox.Detection, error) {
+	det, err := sandbox.Detect(ctx, eng, want, image, mark, guestbin.For)
+	var none *sandbox.NoGVisorError
+	if !errors.As(err, &none) {
+		return det, err
+	}
+	if goos == "darwin" {
+		return det, fmt.Errorf("%w.\ngVisor does not run on macOS, so this daemon does not start. "+
+			"Run the daemon on a Linux machine with gVisor, and use this Mac as its client: install-client.sh installs the CLI and boxfork mcp. "+
+			"Or, for code that you trust only, start it with --isolation container: each sandbox is then a plain container on the kernel of the engine's Linux VM", err)
+	}
+	return det, fmt.Errorf("%w.\nInstall gVisor: the installer of boxfork sets it up, or see https://gvisor.dev/docs/user_guide/install/. "+
+		"Or, for code that you trust only, start the daemon with --isolation container: each sandbox is then a plain container on the kernel of this machine", err)
+}
+
 // version is set at build time with -ldflags "-X main.version=...".
 var version = "dev"
 
@@ -124,7 +146,7 @@ func serve(args []string) error {
 	listen := fl.String("listen", "127.0.0.1:7070", "address to serve the API on")
 	dataDir := fl.String("data-dir", defaultDataDir(), "where the API key and sandbox state are kept")
 	dockerHost := fl.String("docker-host", "", "container engine address (default: $DOCKER_HOST, then "+engine.DefaultDockerHost+")")
-	isolation := fl.String("isolation", "auto", "auto (gVisor if installed), gvisor (required), container (shared kernel, trusted code only), or process (no container at all: a sandbox is a folder and a Linux user of its own, for a machine where boxfork cannot make containers; your own code only)")
+	isolation := fl.String("isolation", defaultIsolation, "gvisor (required: the daemon does not start without it), container (shared kernel, trusted code only), auto (gVisor where it works, plain containers with a warning where it does not), or process (no container at all: a sandbox is a folder and a Linux user of its own, for a machine where boxfork cannot make containers; your own code only)")
 	image := fl.String("default-image", "ubuntu:24.04", "image for sandboxes that do not name one")
 	timeout := fl.Duration("default-timeout", 5*time.Minute, "lifetime of sandboxes that do not set one")
 	maxTimeout := fl.Duration("max-timeout", 0, "longest lifetime a sandbox may ask for (0 = no limit)")
@@ -296,7 +318,7 @@ func serve(args []string) error {
 		if einfo, err = dockerEng.Info(ctx); err != nil {
 			return fmt.Errorf("%w\nboxfork needs a running container engine such as Docker", err)
 		}
-		det, err := sandbox.Detect(ctx, dockerEng, *isolation, *image, mark, guestbin.For)
+		det, err := detectIsolation(ctx, dockerEng, *isolation, *image, mark, goruntime.GOOS)
 		if err != nil {
 			return err
 		}
