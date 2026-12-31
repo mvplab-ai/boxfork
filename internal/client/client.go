@@ -20,6 +20,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -49,6 +50,12 @@ type Client struct {
 	// BOXFORK_URL was never set, and the address alone does not say what to
 	// change, so the errors at it name the variable.
 	guessed bool
+
+	// StreamBeat is the beat that ExecStream expects until the daemon gives
+	// its own in the header of the answer; zero means api.DefaultStreamBeat.
+	// A stream that sends no byte, not even an empty line of the beat, for
+	// three beats ends with DaemonSilentError.
+	StreamBeat time.Duration
 }
 
 // unreachable says that no daemon answered at the client's address.
@@ -290,7 +297,7 @@ func (c *Client) request(ctx context.Context, method, path string, query url.Val
 	res, err := c.HTTP.Do(req)
 	if err != nil {
 		if ctx.Err() != nil {
-			return nil, ctx.Err()
+			return nil, context.Cause(ctx)
 		}
 		if wrote.Load() {
 			return nil, c.lost(method, err)
@@ -490,6 +497,92 @@ type Event struct {
 // command's exit was reported.
 var ErrCutShort = errors.New("the connection ended before the command did; whether it finished is not known")
 
+// DaemonSilentError means that a streamed command's daemon sent no byte, not
+// even the empty line of a beat, for three beats. The daemon may have
+// stopped, or the connection to it may have been lost.
+type DaemonSilentError struct {
+	Waited time.Duration
+}
+
+func (e *DaemonSilentError) Error() string {
+	return fmt.Sprintf("the daemon did not answer for %s; it may have stopped, or the connection to it was lost", silentDuration(e.Waited))
+}
+
+// silentDuration writes 45 s for whole seconds and a smaller unit otherwise,
+// so that the message reads as the documentation gives it.
+func silentDuration(d time.Duration) string {
+	switch {
+	case d >= time.Second && d%time.Second == 0:
+		return fmt.Sprintf("%d s", d/time.Second)
+	case d >= time.Second:
+		return fmt.Sprintf("%.1f s", d.Seconds())
+	default:
+		ms := d.Round(time.Millisecond)
+		if ms < time.Millisecond {
+			return d.String()
+		}
+		return fmt.Sprintf("%d ms", ms/time.Millisecond)
+	}
+}
+
+// silenceWatch cancels a request when no byte of its answer arrives for the
+// time it is given.
+type silenceWatch struct {
+	mu      sync.Mutex
+	timer   *time.Timer
+	after   time.Duration
+	stopped bool
+	cancel  context.CancelCauseFunc
+}
+
+func newSilence(d time.Duration, cancel context.CancelCauseFunc) *silenceWatch {
+	w := &silenceWatch{after: d, cancel: cancel}
+	w.timer = time.AfterFunc(d, w.fire)
+	return w
+}
+
+func (w *silenceWatch) reset(d time.Duration) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if w.stopped {
+		return
+	}
+	w.after = d
+	w.timer.Reset(d)
+}
+
+func (w *silenceWatch) fire() {
+	w.mu.Lock()
+	after, stopped := w.after, w.stopped
+	w.mu.Unlock()
+	if !stopped {
+		w.cancel(&DaemonSilentError{Waited: after})
+	}
+}
+
+func (w *silenceWatch) stop() {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if !w.stopped {
+		w.stopped = true
+		w.timer.Stop()
+	}
+}
+
+// activityReader tells the watch of each byte read from the answer.
+type activityReader struct {
+	r     io.Reader
+	touch func()
+}
+
+func (a *activityReader) Read(p []byte) (int, error) {
+	n, err := a.r.Read(p)
+	if n > 0 {
+		a.touch()
+	}
+	return n, err
+}
+
 // ExecStream runs a command, calling on for each event as it happens, and
 // returns the exit event.
 func (c *Client) ExecStream(ctx context.Context, id string, opts ExecOptions, on func(Event)) (Event, error) {
@@ -498,6 +591,14 @@ func (c *Client) ExecStream(ctx context.Context, id string, opts ExecOptions, on
 	if err != nil {
 		return Event{}, err
 	}
+	beat := c.StreamBeat
+	if beat <= 0 {
+		beat = api.DefaultStreamBeat
+	}
+	ctx, cancel := context.WithCancelCause(ctx)
+	defer cancel(nil)
+	watch := newSilence(3*beat, cancel)
+	defer watch.stop()
 	// This client skips an empty line, so it asks the daemon for one each
 	// beat of silence: a proxy on the way then keeps the connection.
 	res, err := c.request(ctx, "POST", sb(id)+"/exec", nil, bytes.NewReader(raw), "application/json", api.BeatHeader, "1")
@@ -505,9 +606,26 @@ func (c *Client) ExecStream(ctx context.Context, id string, opts ExecOptions, on
 		return Event{}, err
 	}
 	defer res.Body.Close()
-	r := bufio.NewReaderSize(res.Body, 64<<10)
+	if h := res.Header.Get(api.BeatHeader); h != "" {
+		if secs, err := strconv.ParseFloat(h, 64); err == nil && secs > 0 {
+			beat = time.Duration(secs * float64(time.Second))
+			if beat <= 0 {
+				beat = time.Nanosecond
+			}
+		}
+		watch.reset(3 * beat)
+	} else {
+		// A daemon of 0.4.1 or earlier sends no empty line of the beat, so
+		// its stream keeps the wait that it had.
+		watch.stop()
+	}
+	body := &activityReader{r: res.Body, touch: func() { watch.reset(3 * beat) }}
+	r := bufio.NewReaderSize(body, 64<<10)
 	for {
 		line, err := r.ReadBytes('\n')
+		if err != nil && ctx.Err() != nil {
+			return Event{}, context.Cause(ctx)
+		}
 		if len(bytes.TrimSpace(line)) > 0 {
 			var ev Event
 			if jerr := json.Unmarshal(line, &ev); jerr != nil {
@@ -529,7 +647,7 @@ func (c *Client) ExecStream(ctx context.Context, id string, opts ExecOptions, on
 		}
 		if err != nil {
 			if ctx.Err() != nil {
-				return Event{}, ctx.Err()
+				return Event{}, context.Cause(ctx)
 			}
 			return Event{}, fmt.Errorf("%w (%v). This client sets no time limit: the daemon, or something between the two such as a proxy "+
 				"that ends a connection with no traffic, ended it. The daemon stops a command whose connection ends", ErrCutShort, unwrapURL(err))

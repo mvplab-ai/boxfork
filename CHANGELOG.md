@@ -21,6 +21,12 @@ Read this item before you upgrade:
   A daemon gives plain containers only when a person names them, and its error says what to do on Linux and on macOS.
   The installer and `cloud-startup.sh` write `gvisor` for a new machine. A run of the installer on a machine whose settings have `auto` keeps it, and gives a warning.
 
+### Fixed
+
+- `boxfork mcp` and `boxfork exec` stop the wait on a stream that sends no byte, not even an empty line of `X-Boxfork-Beat`, for three beats ([#205](https://github.com/mvplab-ai/boxfork/issues/205)).
+  The error says that the daemon did not answer for 45 s, and `sandbox_exec` gives the code `daemon_unreachable`.
+  A daemon of 0.4.1 or earlier sends no empty line, and the client keeps the wait that it had.
+
 ## 0.5.1 - 26 December 2026
 
 Read this item before you upgrade:

@@ -25,6 +25,7 @@ Source:
 - [internal/tools/tools.go](../../internal/tools/tools.go) has the definitions of the tools and the code that does a tool call.
 - [internal/mcp/server.go](../../internal/mcp/server.go) has the protocol.
 - [internal/mcp/session.go](../../internal/mcp/session.go) has the rules of a session.
+- [internal/mcp/exec.go](../../internal/mcp/exec.go) has the streamed command of `sandbox_exec` and the answer to a daemon that sends no byte.
 - [internal/mcp/scope.go](../../internal/mcp/scope.go) has the rule that keeps a session to its own sandboxes and snapshots.
 - [cmd/boxfork/cli.go](../../cmd/boxfork/cli.go) has the command `boxfork mcp`, in the function `runMCP`.
 - [internal/api/server.go](../../internal/api/server.go) has the routes `GET /v1/tools` and `POST /v1/tools/{name}`.
@@ -41,7 +42,7 @@ flowchart LR
     AGENT["Agent"] -->|"MCP on stdin and stdout"| MCP["boxfork mcp: session rules"]
     PROG["Your program with a model"] -->|"Python calls"| KIT["Toolkit: session rules"]
     CODE["Your code"] -->|"HTTP, no session"| API
-    MCP -->|"POST /v1/tools/name"| API["Daemon: tools.Kit"]
+    MCP -->|"POST /v1/tools/name and POST /v1/sandboxes/id/exec"| API["Daemon: tools.Kit"]
     KIT -->|"GET /v1/tools and POST /v1/tools/name"| API
     API --> MGR["sandbox.Manager"]
 ```
@@ -491,6 +492,7 @@ With such a daemon, the session does these things:
 - It still shows and accepts only its own sandboxes and snapshots, and `--max-gpus` still applies.
 - A session with a name writes one warning to its log, the standard error output. The warning says that a later session of that name cannot take back the sandboxes, and that this needs a daemon of 0.5.0 or later.
 - A session with a name kills its sandboxes at its end, unless you give `--keep`. A later session cannot find them, so they only wait for their timeout.
+- A `sandbox_exec` call uses the stream of `POST /v1/sandboxes/{id}/exec` without the header `X-Boxfork-Beat` in the answer. The session keeps the wait that it had. See [A daemon that does not send bytes](#a-daemon-that-does-not-send-bytes).
 
 This is an example of the warning:
 
@@ -609,8 +611,9 @@ sequenceDiagram
     M->>D: POST /v1/tools/sandbox_create with idle time up to host limit
     D-->>M: result with created = [id]
     M->>D: POST /v1/sandboxes/{id}/timeout with idle time + 1800 s, up to host limit
-    M->>D: POST /v1/tools/sandbox_exec with sandbox_id = id
-    D-->>M: result
+    M->>D: POST /v1/sandboxes/{id}/exec with stream = true and X-Boxfork-Beat
+    D-->>M: stream events, with empty lines each beat
+    D-->>M: exit event
     M->>D: POST /v1/sandboxes/{id}/timeout with idle time up to host limit
     M-->>A: result text after the note about the new sandbox
 ```
@@ -790,6 +793,7 @@ An empty cell means that the code does not make the answer certain. Then call `s
 | `timed_out` | The time limit of `sandbox_exec` killed the command. | No. The command ran until the time limit. | Run it again with `background` set to `true`, and read its log. |
 | `failed` | A different failure. For example, the sandbox cannot start the command. | | Read the text. |
 | `unreachable` | Session only: the daemon does not answer. | | Tell the person. The daemon must run before a tool can work. |
+| `daemon_unreachable` | Session only, `sandbox_exec` on a daemon of 0.5.0 or later: the stream sent no byte, not even a beat, for three beats. The daemon stopped or the connection failed. | No. The command can have started. | Tell the person that the daemon or the connection failed. Check the daemon and the network, then send the call again only if the command can run two times. |
 | a code of the HTTP API | Session only: the daemon refused the HTTP request, for example with `unauthorized` or `too_large`. The text starts with `The boxfork daemon refused the call:`. | As the table of [http-api.md](http-api.md#errors) says for the code. | As the table of [http-api.md](http-api.md#errors) says for the code. |
 
 The tool kit adds the codes `unknown_tool` and `closed`. It also gives `invalid_request` for arguments that are not valid JSON. See [python-sdk.md](python-sdk.md#tool-kit).
@@ -970,6 +974,32 @@ Started in the background with process id 57. Its output goes to /tmp/boxfork-bg
 ```
 
 If the command cannot start, the result is `failed` with the text `The command could not be started in the background:` and the reason.
+
+#### A daemon that does not send bytes
+
+The MCP server runs a foreground `sandbox_exec` call on the stream of `POST /v1/sandboxes/{id}/exec` with `"stream": true` and the header `X-Boxfork-Beat`.
+The daemon sends an empty line after each beat without an event, which is 15 seconds with the default settings.
+The empty line shows that the daemon and the connection are there while the command is silent.
+
+If the stream sends no byte, not even an empty line, for three beats, the MCP server stops the wait.
+The limit is 45 seconds with the default beat.
+The result has `is_error` set, the code `daemon_unreachable` and this text:
+
+```text
+the daemon did not answer for 45 s; it may have stopped, or the connection to it was lost
+```
+
+The MCP server sends the request one time and does not send the command again.
+The MCP server adds no time limit to the command. The command keeps its own time limit, which is 120 seconds by default and at most 1800 seconds. See [Limits of output and sizes](#limits-of-output-and-sizes).
+When the connection closes, the daemon stops the command, as [http-api.md](http-api.md#the-streamed-answer) says.
+
+Each `tools/call` has its own request. A call that waits does not stop the other calls.
+When the input of `boxfork mcp` ends, a call that did not start its command yet stops at once. A command that already runs gets the time in [End of the session](#end-of-the-session).
+
+A daemon of 0.4.1 or earlier does not send the header `X-Boxfork-Beat` in the answer and sends no empty line.
+When the answer has no such header, the MCP server stops the watch and keeps the wait that it had. The stream gives no `daemon_unreachable` error.
+
+Source: `ExecStream` in [internal/client/client.go](../../internal/client/client.go), and `callTool`, `execStream` and `execFailure` in [internal/mcp/exec.go](../../internal/mcp/exec.go).
 
 ### `sandbox_read_file`
 
@@ -1237,6 +1267,9 @@ GPU 1  NVIDIA A100-SXM4-40GB  40960 MiB  free
 | One MCP message | 9 MiB | `maxLine` in [server.go](../../internal/mcp/server.go) |
 | Arguments of one call through the daemon | 8 MiB | `maxJSONBody` in [internal/api/server.go](../../internal/api/server.go) |
 | Wait for calls under way after the input ends | 5 seconds | `grace` in [server.go](../../internal/mcp/server.go) |
+| Wait for a call to start its command after the input ends | 0.2 seconds | `settle` in [server.go](../../internal/mcp/server.go) |
+| Beat of an empty line in a stream | 15 seconds | `DefaultStreamBeat` in [internal/api/server.go](../../internal/api/server.go) |
+| Wait for a byte of a stream before `daemon_unreachable` | 3 beats, 45 seconds by default | `ExecStream` in [internal/client/client.go](../../internal/client/client.go) |
 | Time to kill the sandboxes at the end | 30 seconds | `runMCP` in [cli.go](../../cmd/boxfork/cli.go) |
 
 ### How the tool cuts long output
