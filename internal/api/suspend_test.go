@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"encoding/json"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
@@ -177,6 +178,31 @@ func TestGPUCheckFailedOnWakeKeepsSandboxSuspended(t *testing.T) {
 	status, out := c.do("POST", "/v1/sandboxes/"+sb.ID+"/exec", map[string]any{"cmd": "true"})
 	if status != http.StatusBadGateway || errCode(t, out) != "gpu_check_failed" {
 		t.Fatalf("a failed GPU check while waking: %d %s", status, out)
+	}
+	// With the beat header the status line is already sent, so the same
+	// failure is an error event with the code of the API.
+	req, _ := http.NewRequest("POST", c.base+"/v1/sandboxes/"+sb.ID+"/exec", strings.NewReader(`{"cmd":"true","stream":true}`))
+	req.Header.Set("Authorization", "Bearer "+testKey)
+	req.Header.Set(BeatHeader, "1")
+	resp, err := (&http.Client{Timeout: answerWait}).Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	body, _ := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusOK || resp.Header.Get(BeatHeader) == "" {
+		t.Fatalf("a beat stream before a failed wake: status %d, %s %q", resp.StatusCode, BeatHeader, resp.Header.Get(BeatHeader))
+	}
+	var last event
+	for _, line := range strings.Split(string(body), "\n") {
+		if strings.TrimSpace(line) != "" {
+			if err := json.Unmarshal([]byte(line), &last); err != nil {
+				t.Fatalf("bad line %q: %v", line, err)
+			}
+		}
+	}
+	if last.Type != "error" || last.Code != "gpu_check_failed" || !strings.Contains(last.Message, "GPU check failed") {
+		t.Fatalf("a failed wake in a beat stream ended with %+v", last)
 	}
 	got := sandboxFrom(t, c.want(http.StatusOK, "GET", "/v1/sandboxes/"+sb.ID, nil))
 	if got.ID != sb.ID || got.State != sandbox.StateSuspended {

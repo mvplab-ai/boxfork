@@ -35,6 +35,29 @@ type Process struct {
 	closeErr  error
 }
 
+// CheckCommand checks a command and its sandbox without waking the sandbox.
+// It gives ErrNotFound for a missing sandbox, ErrPaused for a paused one, and
+// an InvalidError for bad arguments. A suspended or resetting sandbox is
+// accepted: Exec waits for it.
+func (m *Manager) CheckCommand(id string, spec guest.RunSpec) error {
+	if (spec.Cmd == "") == (len(spec.Argv) == 0) {
+		return invalid("give exactly one of cmd and argv")
+	}
+	if spec.TimeoutMS < 0 {
+		return invalid("timeout cannot be negative")
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	rec, ok := m.boxes[id]
+	if !ok || rec.hidden() {
+		return ErrNotFound
+	}
+	if rec.State == StatePaused {
+		return ErrPaused
+	}
+	return nil
+}
+
 // Exec starts a command in a sandbox. The caller reads events with Next until
 // the exit event, and must Close the process when done with it.
 func (m *Manager) Exec(ctx context.Context, id string, spec guest.RunSpec) (*Process, error) {

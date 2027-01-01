@@ -10,6 +10,7 @@ import (
 	"unicode/utf8"
 
 	"boxfork/internal/client"
+	"boxfork/internal/gpu"
 	"boxfork/internal/sandbox"
 	"boxfork/internal/tools"
 )
@@ -19,6 +20,12 @@ import (
 // HTTP API has it.
 type execStreamer interface {
 	ExecStream(context.Context, string, client.ExecOptions, func(client.Event)) (client.Event, error)
+}
+
+// answeredStreamer is an execStreamer that calls a function when the daemon's
+// answer header arrives. ExecStreamAnswered of the Go client has it.
+type answeredStreamer interface {
+	ExecStreamAnswered(context.Context, string, client.ExecOptions, func(client.Event), func()) (client.Event, error)
 }
 
 // fileWriter is a Backend that writes a file of a sandbox directly. The
@@ -47,7 +54,7 @@ func (s *Session) execStream(ctx context.Context, st execStreamer, args []byte) 
 		return *bad, nil
 	}
 	if c.Background {
-		res, err := streamExec(ctx, st, c.SandboxID, client.ExecOptions{Argv: c.Argv, Cwd: c.Cwd, TimeoutSeconds: 30})
+		res, err := streamExec(ctx, st, c.SandboxID, client.ExecOptions{Argv: c.Argv, Cwd: c.Cwd, TimeoutSeconds: 30}, tools.BackgroundBytes)
 		if err != nil {
 			if ctx.Err() != nil {
 				return tools.Result{}, ctx.Err()
@@ -56,7 +63,7 @@ func (s *Session) execStream(ctx context.Context, st execStreamer, args []byte) 
 		}
 		return tools.BackgroundResult(c, res), nil
 	}
-	res, err := streamExec(ctx, st, c.SandboxID, client.ExecOptions{Cmd: c.Command, Cwd: c.Cwd, TimeoutSeconds: c.Timeout.Seconds()})
+	res, err := streamExec(ctx, st, c.SandboxID, client.ExecOptions{Cmd: c.Command, Cwd: c.Cwd, TimeoutSeconds: c.Timeout.Seconds()}, tools.CaptureBytes)
 	if err != nil {
 		if ctx.Err() != nil {
 			return tools.Result{}, ctx.Err()
@@ -85,27 +92,35 @@ func (s *Session) execStream(ctx context.Context, st execStreamer, args []byte) 
 
 // streamExec runs one command on the stream and keeps what it printed, up to
 // the limit that the daemon's tool call keeps.
-func streamExec(ctx context.Context, st execStreamer, id string, opts client.ExecOptions) (sandbox.Result, error) {
+func streamExec(ctx context.Context, st execStreamer, id string, opts client.ExecOptions, limit int) (sandbox.Result, error) {
 	var out, errOut bytes.Buffer
 	truncated := false
 	add := func(dst *bytes.Buffer, data []byte) {
-		room := tools.CaptureBytes - dst.Len()
+		room := limit - dst.Len()
 		if len(data) > room {
 			truncated = true
 			data = data[:max(room, 0)]
 		}
 		dst.Write(data)
 	}
-	exit, err := st.ExecStream(ctx, id, opts, func(ev client.Event) {
+	markCallWaiting(ctx)
+	on := func(ev client.Event) {
+		markCallAnswered(ctx)
 		switch ev.Type {
-		case "started":
-			markCallStarted(ctx)
 		case "stdout":
 			add(&out, ev.Data)
 		case "stderr":
 			add(&errOut, ev.Data)
 		}
-	})
+	}
+	answered := func() { markCallAnswered(ctx) }
+	var exit client.Event
+	var err error
+	if as, ok := st.(answeredStreamer); ok {
+		exit, err = as.ExecStreamAnswered(ctx, id, opts, on, answered)
+	} else {
+		exit, err = st.ExecStream(ctx, id, opts, on)
+	}
 	if err != nil {
 		return sandbox.Result{}, err
 	}
@@ -133,16 +148,39 @@ func execFailure(err error) tools.Result {
 	}
 	var ce *client.Error
 	if errors.As(err, &ce) {
-		switch ce.Code {
-		case "sandbox_not_found":
-			return tools.Explain(sandbox.ErrNotFound)
-		case "sandbox_reset":
-			return tools.Explain(sandbox.ErrReset)
-		case "sandbox_paused":
-			return tools.Explain(sandbox.ErrPaused)
-		case "invalid_request":
-			return tools.Explain(&sandbox.InvalidError{Msg: ce.Message})
+		if r, ok := explainClientError(ce); ok {
+			return r
 		}
 	}
 	return refused(err)
+}
+
+// explainClientError gives the result that the daemon's own tool call gives
+// for an error the HTTP API or the stream named with a code.
+func explainClientError(ce *client.Error) (tools.Result, bool) {
+	switch ce.Code {
+	case "sandbox_not_found":
+		return tools.Explain(sandbox.ErrNotFound), true
+	case "snapshot_not_found":
+		return tools.Explain(sandbox.ErrSnapshotNotFound), true
+	case "sandbox_paused":
+		return tools.Explain(sandbox.ErrPaused), true
+	case "sandbox_reset":
+		return tools.Explain(sandbox.ErrReset), true
+	case "limit_reached":
+		return tools.Explain(&sandbox.LimitError{Msg: ce.Message}), true
+	case "gpu_unavailable":
+		return tools.Explain(&gpu.ErrUnavailable{Reason: ce.Message}), true
+	case "in_use":
+		return tools.Explain(&sandbox.InUseError{Msg: ce.Message}), true
+	case "unsupported":
+		return tools.Explain(&sandbox.UnsupportedError{Msg: ce.Message}), true
+	case "not_permitted":
+		return tools.Explain(&sandbox.NotPermittedError{Msg: ce.Message}), true
+	case "invalid_request":
+		return tools.Explain(&sandbox.InvalidError{Msg: ce.Message}), true
+	case "not_found", "permission_denied", "is_directory", "not_directory", "invalid_argument", "io_error":
+		return tools.Explain(&sandbox.FSError{Code: ce.Code, Message: ce.Message}), true
+	}
+	return tools.Result{}, false
 }

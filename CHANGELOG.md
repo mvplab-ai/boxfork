@@ -26,6 +26,8 @@ Read this item before you upgrade:
 - `boxfork mcp` and `boxfork exec` stop the wait on a stream that sends no byte, not even an empty line of `X-Boxfork-Beat`, for three beats ([#205](https://github.com/mvplab-ai/boxfork/issues/205)).
   The error says that the daemon did not answer for 45 s, and `sandbox_exec` gives the code `daemon_unreachable`.
   A daemon of 0.4.1 or earlier sends no empty line, and the client keeps the wait that it had.
+- With `X-Boxfork-Beat`, the daemon sends status 200 and the header before it wakes or resets a sandbox. It sends empty lines during that wait, and a failure after the status line is an error event with its code.
+- After the input of `boxfork mcp` ends, only a streamed `sandbox_exec` that waits for the answer header stops at once. Other calls keep the 5-second grace.
 
 ## 0.5.1 - 26 December 2026
 

@@ -44,8 +44,9 @@ const (
 	maxLine = 9 << 20
 	// grace is how long calls still running get once the agent has hung up.
 	grace = 5 * time.Second
-	// settle is how long a call that has not started a command yet gets
-	// after the input ends, before it is cancelled at once.
+	// settle is how long a streamed sandbox_exec call that waits for the
+	// answer header of the daemon gets after the input ends, before it is
+	// cancelled at once.
 	settle = 200 * time.Millisecond
 )
 
@@ -89,37 +90,50 @@ type Server struct {
 	wg      sync.WaitGroup
 }
 
-// activeCall is one tools/call that runs, and whether its command started.
+// activeCall is one tools/call that runs.
 type activeCall struct {
 	cancel   context.CancelFunc
 	progress *callProgress
 }
 
-// callProgress says whether a call reached its command. A call that has not
-// started a command yet is only waiting for the daemon when the input ends.
+// callProgress says whether a call waits for the answer header of a streamed
+// sandbox_exec. Only such a call is cancelled at once when the input ends.
 type callProgress struct {
 	mu      sync.Mutex
-	started bool
+	waiting bool
 }
 
-func (p *callProgress) mark() {
+func (p *callProgress) waitForAnswer() {
 	p.mu.Lock()
-	p.started = true
+	p.waiting = true
 	p.mu.Unlock()
 }
 
-func (p *callProgress) began() bool {
+func (p *callProgress) answered() {
+	p.mu.Lock()
+	p.waiting = false
+	p.mu.Unlock()
+}
+
+func (p *callProgress) waitsForAnswer() bool {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	return p.started
+	return p.waiting
 }
 
 type progressKey struct{}
 
-// markCallStarted records that the call in ctx started its command.
-func markCallStarted(ctx context.Context) {
+// markCallWaiting records that the call in ctx waits for an answer header.
+func markCallWaiting(ctx context.Context) {
 	if p, ok := ctx.Value(progressKey{}).(*callProgress); ok {
-		p.mark()
+		p.waitForAnswer()
+	}
+}
+
+// markCallAnswered records that the call in ctx received its answer.
+func markCallAnswered(ctx context.Context) {
+	if p, ok := ctx.Value(progressKey{}).(*callProgress); ok {
+		p.answered()
 	}
 }
 
@@ -269,7 +283,8 @@ loop:
 	}
 	// The agent has stopped sending. Calls already running may finish and
 	// answer, briefly; then they are stopped. After the end of the input, a
-	// call that only waits for the daemon is stopped at once.
+	// streamed sandbox_exec that still waits for the answer header of the
+	// daemon is stopped at once.
 	done := make(chan struct{})
 	go func() { s.wg.Wait(); close(done) }()
 	limit := time.NewTimer(grace)
@@ -462,12 +477,13 @@ func (s *Server) notified(msg message) {
 	}
 }
 
-// cancelWaiting cancels the calls that have not started a command yet.
+// cancelWaiting cancels the streamed sandbox_exec calls that still wait for
+// the answer header of the daemon.
 func (s *Server) cancelWaiting() {
 	s.mu.Lock()
 	var cancels []context.CancelFunc
 	for _, call := range s.running {
-		if !call.progress.began() {
+		if call.progress.waitsForAnswer() {
 			cancels = append(cancels, call.cancel)
 		}
 	}

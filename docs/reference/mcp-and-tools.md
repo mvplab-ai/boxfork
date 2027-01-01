@@ -793,7 +793,7 @@ An empty cell means that the code does not make the answer certain. Then call `s
 | `timed_out` | The time limit of `sandbox_exec` killed the command. | No. The command ran until the time limit. | Run it again with `background` set to `true`, and read its log. |
 | `failed` | A different failure. For example, the sandbox cannot start the command. | | Read the text. |
 | `unreachable` | Session only: the daemon does not answer. | | Tell the person. The daemon must run before a tool can work. |
-| `daemon_unreachable` | Session only, `sandbox_exec` on a daemon of 0.5.0 or later: the stream sent no byte, not even a beat, for three beats. The daemon stopped or the connection failed. | No. The command can have started. | Tell the person that the daemon or the connection failed. Check the daemon and the network, then send the call again only if the command can run two times. |
+| `daemon_unreachable` | Session only, `sandbox_exec` on a daemon of 0.5.0 or later: the stream sent no byte, not even a beat, for three beats after its header. The daemon stopped or the connection failed. | No. The command can have started. | Tell the person that the daemon or the connection failed. Check the daemon and the network, then send the call again only if the command can run two times. |
 | a code of the HTTP API | Session only: the daemon refused the HTTP request, for example with `unauthorized` or `too_large`. The text starts with `The boxfork daemon refused the call:`. | As the table of [http-api.md](http-api.md#errors) says for the code. | As the table of [http-api.md](http-api.md#errors) says for the code. |
 
 The tool kit adds the codes `unknown_tool` and `closed`. It also gives `invalid_request` for arguments that are not valid JSON. See [python-sdk.md](python-sdk.md#tool-kit).
@@ -978,10 +978,10 @@ If the command cannot start, the result is `failed` with the text `The command c
 #### A daemon that does not send bytes
 
 The MCP server runs a foreground `sandbox_exec` call on the stream of `POST /v1/sandboxes/{id}/exec` with `"stream": true` and the header `X-Boxfork-Beat`.
-The daemon sends an empty line after each beat without an event, which is 15 seconds with the default settings.
-The empty line shows that the daemon and the connection are there while the command is silent.
+A daemon of 0.5.0 or later sends status 200 and the header `X-Boxfork-Beat` before it wakes or resets the sandbox. The client waits without a limit before that header.
+The daemon sends an empty line after each beat without an event, which is 15 seconds with the default settings. The empty line shows that the daemon and the connection are there while the command is silent or the sandbox wakes.
 
-If the stream sends no byte, not even an empty line, for three beats, the MCP server stops the wait.
+When the answer has the header `X-Boxfork-Beat`, the MCP server starts the watch at that header. If the stream then sends no byte, not even an empty line, for three beats, the MCP server stops the wait.
 The limit is 45 seconds with the default beat.
 The result has `is_error` set, the code `daemon_unreachable` and this text:
 
@@ -994,12 +994,12 @@ The MCP server adds no time limit to the command. The command keeps its own time
 When the connection closes, the daemon stops the command, as [http-api.md](http-api.md#the-streamed-answer) says.
 
 Each `tools/call` has its own request. A call that waits does not stop the other calls.
-When the input of `boxfork mcp` ends, a call that did not start its command yet stops at once. A command that already runs gets the time in [End of the session](#end-of-the-session).
+When the input of `boxfork mcp` ends, a streamed `sandbox_exec` that waits for the answer header stops after 0.2 seconds. Other calls keep the time in [End of the session](#end-of-the-session).
 
 A daemon of 0.4.1 or earlier does not send the header `X-Boxfork-Beat` in the answer and sends no empty line.
-When the answer has no such header, the MCP server stops the watch and keeps the wait that it had. The stream gives no `daemon_unreachable` error.
+When the answer has no such header, the MCP server starts no watch and keeps the wait that it had. The stream gives no `daemon_unreachable` error.
 
-Source: `ExecStream` in [internal/client/client.go](../../internal/client/client.go), and `callTool`, `execStream` and `execFailure` in [internal/mcp/exec.go](../../internal/mcp/exec.go).
+Source: `ExecStreamAnswered` in [internal/client/client.go](../../internal/client/client.go), and `callTool`, `execStream` and `execFailure` in [internal/mcp/exec.go](../../internal/mcp/exec.go).
 
 ### `sandbox_read_file`
 
@@ -1267,7 +1267,7 @@ GPU 1  NVIDIA A100-SXM4-40GB  40960 MiB  free
 | One MCP message | 9 MiB | `maxLine` in [server.go](../../internal/mcp/server.go) |
 | Arguments of one call through the daemon | 8 MiB | `maxJSONBody` in [internal/api/server.go](../../internal/api/server.go) |
 | Wait for calls under way after the input ends | 5 seconds | `grace` in [server.go](../../internal/mcp/server.go) |
-| Wait for a call to start its command after the input ends | 0.2 seconds | `settle` in [server.go](../../internal/mcp/server.go) |
+| Wait for the answer header of a streamed `sandbox_exec` after the input ends | 0.2 seconds | `settle` in [server.go](../../internal/mcp/server.go) |
 | Beat of an empty line in a stream | 15 seconds | `DefaultStreamBeat` in [internal/api/server.go](../../internal/api/server.go) |
 | Wait for a byte of a stream before `daemon_unreachable` | 3 beats, 45 seconds by default | `ExecStream` in [internal/client/client.go](../../internal/client/client.go) |
 | Time to kill the sandboxes at the end | 30 seconds | `runMCP` in [cli.go](../../cmd/boxfork/cli.go) |

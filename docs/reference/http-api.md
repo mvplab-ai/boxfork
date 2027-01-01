@@ -668,6 +668,10 @@ A client can ask for an empty line after each 15 seconds without an event. A pro
 To ask, send the header `X-Boxfork-Beat` with any value, for example `X-Boxfork-Beat: 1`. A client that asks must skip an empty line.
 The answer then has the header `X-Boxfork-Beat` with the seconds of the beat, for example `15`.
 
+With this header, the daemon checks the sandbox and the arguments before the status line. A missing sandbox, a paused sandbox or bad arguments get the usual status code.
+The daemon then sends status 200 and the header before `Manager.Exec` waits for a reset or wakes a suspended sandbox. Empty lines go out during that wait.
+A failure after the status line is an `error` event.
+
 Without the header, each line is one JSON object, as before. The SDKs and the CLI of this release ask. Those of 0.4.1 and earlier do not ask, and a daemon of 0.4.1 or earlier sends no empty line.
 
 | `type` | Other fields | Meaning |
@@ -676,14 +680,15 @@ Without the header, each line is one JSON object, as before. The SDKs and the CL
 | `stdout` | `data` (string, base64) | A part of the standard output. |
 | `stderr` | `data` (string, base64) | A part of the standard error output. |
 | `exit` | `exit_code` (integer), `signal`, `timed_out`, `error` | The command ended. This is the last event. The fields have the same meaning as in the answer without a stream. |
-| `error` | `message` (string), `code` (string) | The command did not end in the usual way. This is the last event. `code` is `sandbox_reset` when a reset stopped the command. In other cases `code` is absent: the daemon lost the connection to the sandbox. |
+| `error` | `message` (string), `code` (string) | The command did not end in the usual way. This is the last event. `code` is the code of the HTTP API when the error has one, for example `sandbox_reset` or `gpu_unavailable`. It is absent when the daemon lost the connection to the sandbox. |
 
 Rules for the stream:
 
 - `data` is base64 because the output is not always text. A part can end in the middle of a character.
 - The stream has no limit on the size of the output.
-- An error before the first event is an ordinary error answer with its status code.
-- An error after the first event is an `error` event, because the daemon sent status 200 before.
+- Without the header `X-Boxfork-Beat`, an error before the first event is an ordinary error answer with its status code.
+- With the header, errors before status 200 are a missing sandbox, a paused sandbox and bad arguments. Other errors come as an `error` event after the status line.
+- An error after the status line is an `error` event, because the daemon sent status 200 before it.
 - If the stream ends without an `exit` event or an `error` event, the client does not know if the command ended.
 - If the client closes the connection, the daemon stops the command.
 - A streamed command does not use the kept connection.
@@ -713,7 +718,7 @@ Many proxies end a connection that carries no bytes for a time, for example ngin
 When the connection ends, the daemon stops the command.
 
 - Without a stream, the daemon sends nothing until the command ends. The proxy must permit an idle time longer than the longest command.
-- With a stream and the header `X-Boxfork-Beat`, the daemon sends an empty line after each 15 seconds without an event. An idle time of 30 seconds or more is sufficient.
+- With a stream and the header `X-Boxfork-Beat`, the daemon sends an empty line after each 15 seconds without an event. It also sends these lines while it wakes or resets the sandbox before the command starts. An idle time of 30 seconds or more is sufficient.
 - A client of 0.4.1 or earlier does not ask for the empty line. Behind a proxy with a limit of idle time, upgrade it.
 
 A proxy that waits too long for the head of an answer often answers 502, 503 or 504 itself. Its body is then not an error of the daemon.

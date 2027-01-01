@@ -714,6 +714,8 @@ Something between the CLI and the daemon can end the connection first, for examp
 The CLI gives `boxfork: the connection ended before the command did; whether it finished is not known`, with the cause.
 
 The CLI asks the daemon for an empty line after each 15 seconds without output, with the header `X-Boxfork-Beat`. A proxy with an idle time of 30 seconds or more thus keeps the connection.
+With `X-Boxfork-Beat`, the daemon sends status 200 and the header before it wakes or resets the sandbox. The CLI waits without a limit before that header.
+
 If a stream that announced `X-Boxfork-Beat` in its answer sends no byte, not even an empty line, for three beats, the CLI stops the wait. The default of three beats is 45 seconds.
 The error is `boxfork: the daemon did not answer for 45 s; it may have stopped, or the connection to it was lost`.
 

@@ -50,12 +50,6 @@ type Client struct {
 	// BOXFORK_URL was never set, and the address alone does not say what to
 	// change, so the errors at it name the variable.
 	guessed bool
-
-	// StreamBeat is the beat that ExecStream expects until the daemon gives
-	// its own in the header of the answer; zero means api.DefaultStreamBeat.
-	// A stream that sends no byte, not even an empty line of the beat, for
-	// three beats ends with DaemonSilentError.
-	StreamBeat time.Duration
 }
 
 // unreachable says that no daemon answered at the client's address.
@@ -586,19 +580,22 @@ func (a *activityReader) Read(p []byte) (int, error) {
 // ExecStream runs a command, calling on for each event as it happens, and
 // returns the exit event.
 func (c *Client) ExecStream(ctx context.Context, id string, opts ExecOptions, on func(Event)) (Event, error) {
+	return c.ExecStreamAnswered(ctx, id, opts, on, nil)
+}
+
+// ExecStreamAnswered is ExecStream with answered called once the daemon has
+// sent the headers of the stream, before the first event. The watch for a
+// silent daemon starts at that header, so a wait before it, for example while
+// the daemon wakes a sandbox, has no limit of its own. A daemon of 0.4.1 or
+// earlier sends no header X-Boxfork-Beat, and then no watch runs.
+func (c *Client) ExecStreamAnswered(ctx context.Context, id string, opts ExecOptions, on func(Event), answered func()) (Event, error) {
 	opts.Stream = true
 	raw, err := json.Marshal(opts)
 	if err != nil {
 		return Event{}, err
 	}
-	beat := c.StreamBeat
-	if beat <= 0 {
-		beat = api.DefaultStreamBeat
-	}
 	ctx, cancel := context.WithCancelCause(ctx)
 	defer cancel(nil)
-	watch := newSilence(3*beat, cancel)
-	defer watch.stop()
 	// This client skips an empty line, so it asks the daemon for one each
 	// beat of silence: a proxy on the way then keeps the connection.
 	res, err := c.request(ctx, "POST", sb(id)+"/exec", nil, bytes.NewReader(raw), "application/json", api.BeatHeader, "1")
@@ -606,20 +603,22 @@ func (c *Client) ExecStream(ctx context.Context, id string, opts ExecOptions, on
 		return Event{}, err
 	}
 	defer res.Body.Close()
+	if answered != nil {
+		answered()
+	}
+	body := io.Reader(res.Body)
 	if h := res.Header.Get(api.BeatHeader); h != "" {
+		beat := api.DefaultStreamBeat
 		if secs, err := strconv.ParseFloat(h, 64); err == nil && secs > 0 {
 			beat = time.Duration(secs * float64(time.Second))
 			if beat <= 0 {
 				beat = time.Nanosecond
 			}
 		}
-		watch.reset(3 * beat)
-	} else {
-		// A daemon of 0.4.1 or earlier sends no empty line of the beat, so
-		// its stream keeps the wait that it had.
-		watch.stop()
+		watch := newSilence(3*beat, cancel)
+		defer watch.stop()
+		body = &activityReader{r: res.Body, touch: func() { watch.reset(3 * beat) }}
 	}
-	body := &activityReader{r: res.Body, touch: func() { watch.reset(3 * beat) }}
 	r := bufio.NewReaderSize(body, 64<<10)
 	for {
 		line, err := r.ReadBytes('\n')

@@ -527,6 +527,10 @@ func token() string {
 // call keeps.
 const CaptureBytes = captureBytes
 
+// BackgroundBytes is the most of the output of the start command of a
+// background command that a tool call keeps.
+const BackgroundBytes = 4096
+
 // ExecCall is the parsed arguments of sandbox_exec, ready to run.
 type ExecCall struct {
 	SandboxID  string
@@ -667,7 +671,7 @@ func (k *Kit) exec(ctx context.Context, args json.RawMessage) Result {
 // background starts a command that outlives the call. Its output goes to a
 // log file in the sandbox.
 func (k *Kit) background(ctx context.Context, c ExecCall) Result {
-	res, err := k.Manager.Run(ctx, c.SandboxID, guest.RunSpec{Argv: c.Argv, Cwd: c.Cwd, TimeoutMS: 30000}, nil, 4096)
+	res, err := k.Manager.Run(ctx, c.SandboxID, guest.RunSpec{Argv: c.Argv, Cwd: c.Cwd, TimeoutMS: 30000}, nil, BackgroundBytes)
 	if err != nil {
 		return explain(err)
 	}
