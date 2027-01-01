@@ -14,9 +14,20 @@ These four steps take a new Linux machine to a service that you use from your ow
 [Host it on one machine, step by step](#host-it-on-one-machine-step-by-step) explains each step.
 
 ```sh
-# 1. On the machine: install Docker if it is missing, gVisor, boxfork and its service.
+# 1. On the machine: download and verify a release, then install Docker if it is missing, gVisor, boxfork and its service.
 #    At the end of the output, the line "isolation" must show "gvisor", and the test sandbox must pass.
-curl -fsSL https://github.com/mvplab-ai/boxfork/releases/latest/download/install.sh | sudo sh
+TAG=v0.5.1
+ARCH=$(uname -m | sed 's/x86_64/amd64/; s/aarch64/arm64/')
+mkdir -p "boxfork-$TAG" && cd "boxfork-$TAG"
+for f in install.sh "boxfork-linux-$ARCH.tar.gz" SHA256SUMS; do
+  curl -fsSLO "https://github.com/mvplab-ai/boxfork/releases/download/$TAG/$f"
+done
+sha256sum -c SHA256SUMS --ignore-missing
+for f in install.sh "boxfork-linux-$ARCH.tar.gz"; do
+  gh attestation verify "$f" --repo mvplab-ai/boxfork \
+    --signer-workflow mvplab-ai/boxfork/.github/workflows/release.yml --source-ref "refs/tags/$TAG"
+done
+sudo sh install.sh --from "./boxfork-linux-$ARCH.tar.gz"
 
 # 2. On the machine: get the API key. Only root can read the file.
 export BOXFORK_API_KEY="$(sudo cat /var/lib/boxfork/api-key)"
@@ -36,7 +47,7 @@ python3 -m venv .venv && . .venv/bin/activate && pip install boxfork
 ## In short
 
 - boxfork is one program, the daemon, on a Linux machine with Docker and gVisor. Your code and your data stay on that machine.
-- One command installs it: `curl -fsSL https://github.com/mvplab-ai/boxfork/releases/latest/download/install.sh | sudo sh`.
+- You download one release, verify its checksums and attestations, and run its installer: [Install a verified release](install.md#install-a-verified-release).
 - The API listens only on the machine itself. Reach it through an SSH tunnel, a private network or HTTPS.
 - One API key gives full control of all sandboxes. Keep it secret.
 - Run the install command again to upgrade. The sandboxes continue to run.
@@ -120,7 +131,7 @@ Release 0.4.1 and the releases before it have the program for Linux only. With t
 | Part | On the Linux host | On your own computer |
 |---|---|---|
 | The daemon, `boxfork serve` | Necessary. The installer puts it in `/usr/local/bin/boxfork`, with Docker and gVisor. | Not necessary. On macOS, the same program runs a daemon that runs each sandbox as a plain container, for development only. |
-| The CLI, `boxfork` | The same program as the daemon. The installer puts it on the `PATH`. | On a Mac, `curl -fsSL https://github.com/mvplab-ai/boxfork/releases/latest/download/install-client.sh \| sh` puts it in `~/.local/bin`, without `sudo`. See [Install the client on a Mac](install.md#install-the-client-on-a-mac). On Linux, the program in the archive of a release. |
+| The CLI, `boxfork` | The same program as the daemon. The installer puts it on the `PATH`. | On a Mac, `install-client.sh` puts it in `~/.local/bin`, without `sudo`, after you verify it. See [Install the client on a Mac](install.md#install-the-client-on-a-mac). On Linux, the program in the archive of a release. |
 | The MCP server, `boxfork mcp` | A command of the same program. | A command of the same program as the CLI. |
 | The Python SDK | `pip install boxfork`, with Python 3.9 or later. | The same. |
 | The TypeScript SDK | The source in [sdk/typescript](../sdk/typescript), for Node 20 or later or Bun. A release does not publish it to a package registry. | The same. |
@@ -181,21 +192,33 @@ Do steps 1 to 3 on the machine, and step 4 on your own computer. Step 5 is for o
 
 ### 1. Install boxfork, and read the result
 
-Run this command on the machine:
+Do these steps on the machine. They download one release, prove that the project built each file, and then run the installer as root from those files:
 
 ```sh
-curl -fsSL https://github.com/mvplab-ai/boxfork/releases/latest/download/install.sh | sudo sh
+TAG=v0.5.1
+ARCH=$(uname -m | sed 's/x86_64/amd64/; s/aarch64/arm64/')
+mkdir -p "boxfork-$TAG" && cd "boxfork-$TAG"
+for f in install.sh "boxfork-linux-$ARCH.tar.gz" SHA256SUMS; do
+  curl -fsSLO "https://github.com/mvplab-ai/boxfork/releases/download/$TAG/$f"
+done
+sha256sum -c SHA256SUMS --ignore-missing
+for f in install.sh "boxfork-linux-$ARCH.tar.gz"; do
+  gh attestation verify "$f" --repo mvplab-ai/boxfork \
+    --signer-workflow mvplab-ai/boxfork/.github/workflows/release.yml --source-ref "refs/tags/$TAG"
+done
+sudo sh install.sh --from "./boxfork-linux-$ARCH.tar.gz"
 ```
+
+If `sha256sum` or `gh attestation verify` fails, stop, and do not run the installer. The checks need the [GitHub CLI](https://cli.github.com), signed in.
 
 The installer installs Docker if it is missing, gVisor, the binary and a systemd service.
 On a GPU machine, it also installs the NVIDIA Container Toolkit.
 Then it starts a test sandbox, runs a command in it and removes it.
 [2. Install](install.md#2-install) gives each step of the installer.
 
-- The command runs the installer before you can read it.
-  To read and verify the files first, do the steps of [Verify a release](install.md#verify-a-release). The last step installs from the files that you verified.
-- To install a specific release, replace `latest/download` with `download/<tag>`, for example `download/v0.1.0`.
-- To give options to the installer, put them after `sh -s --`, for example `| sudo sh -s -- --isolation gvisor`.
+- Read `install.sh` before the last command, if you want: [Install a verified release](install.md#install-a-verified-release) tells what each check proves.
+- To install a different release, change `TAG`.
+- To give options to the installer, add them to the last command, for example `--isolation gvisor`.
 - With `--isolation gvisor`, the daemon does not start without gVisor. Use it on a machine that runs code that you do not trust.
 
 The last two parts of the output of the installer are `Test sandbox` and `Done`. Read these items in them:
@@ -248,11 +271,7 @@ export BOXFORK_API_KEY=<the key>
 The machine needs no open port other than SSH.
 
 Then install a client on your own computer. Each client reads `BOXFORK_URL` and `BOXFORK_API_KEY`.
-[Which machine needs what](#which-machine-needs-what) tells you how to get each client. On a Mac, this command installs the CLI and `boxfork mcp`, from release 0.5.0:
-
-```sh
-curl -fsSL https://github.com/mvplab-ai/boxfork/releases/latest/download/install-client.sh | sh
-```
+[Which machine needs what](#which-machine-needs-what) tells you how to get each client. On a Mac, do the steps of [Install the client on a Mac](install.md#install-the-client-on-a-mac) to install the CLI and `boxfork mcp`. They verify the files before the script runs.
 
 In Claude Code, add the MCP server with `claude mcp add boxfork -- boxfork mcp`.
 
@@ -283,10 +302,10 @@ The tunnel of step 4 is the safe default. Other machines and programs can reach 
 
 For HTTPS, you need a domain name that points to the public address of the machine.
 The option `--tls-domain` of the installer gets a certificate for the name with [certbot](https://certbot.eff.org), and sets HTTPS to on.
-This command does a test with the staging service of Let’s Encrypt. It also upgrades boxfork to the latest release:
+This command does a test with the staging service of Let’s Encrypt. Run it in the folder of the files that you verified:
 
 ```sh
-curl -fsSL https://github.com/mvplab-ai/boxfork/releases/latest/download/install.sh | sudo sh -s -- \
+sudo sh install.sh --from "./boxfork-linux-$ARCH.tar.gz" \
   --tls-domain box.example.com \
   --tls-acme-server https://acme-staging-v02.api.letsencrypt.org/directory
 ```
@@ -379,10 +398,10 @@ The rows `--listen`, `--isolation`, `--tls-cert`, `--tls-domain` and `--extra-ar
 | `--block-metadata <mode>` | `auto` | Keep sandboxes from the metadata service of the cloud. With `require`, the daemon does not start without that block. `off` removes the block. |
 | `--dns <ip>` | the name servers of Docker | A name server for the sandboxes. You can give it more than one time. |
 
-For example, to limit the sandboxes and to free idle GPUs, run the install command with these options:
+For example, to limit the sandboxes and to free idle GPUs, run the installer from the files that you verified with these options:
 
 ```sh
-curl -fsSL https://github.com/mvplab-ai/boxfork/releases/latest/download/install.sh | sudo sh -s -- \
+sudo sh install.sh --from "./boxfork-linux-$ARCH.tar.gz" \
   --extra-args "--max-sandboxes 50 --gpu-idle-suspend 15m"
 ```
 
@@ -440,11 +459,8 @@ A new sandbox can then start from the snapshot: `boxfork snapshot <sandbox>`, an
 
 ### Upgrade
 
-Run the install command again on the machine:
-
-```sh
-curl -fsSL https://github.com/mvplab-ai/boxfork/releases/latest/download/install.sh | sudo sh
-```
+Do the steps of [1. Install boxfork, and read the result](#1-install-boxfork-and-read-the-result) again, with the `TAG` of the new release.
+The files are verified again, and the installer of the new release runs.
 
 - The installer upgrades boxfork in place. The sandboxes continue to run with their files, and the service keeps its settings.
 - The restart of the daemon ends each open terminal session, each connection of a port bridge, and each command that runs at that time.
@@ -621,11 +637,11 @@ The daemon refuses to delete a snapshot that a pool or a sandbox uses, and a vol
 
 Then remove the service and the binary:
 
-```sh
-curl -fsSL https://github.com/mvplab-ai/boxfork/releases/latest/download/install.sh | sudo sh -s -- --uninstall
-```
+In the folder of the files that you verified:
 
-With an installer file on the machine, `sudo sh install.sh --uninstall` does the same.
+```sh
+sudo sh install.sh --uninstall
+```
 These items stay after the removal:
 
 - the sandboxes that run

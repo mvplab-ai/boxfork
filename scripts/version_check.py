@@ -60,15 +60,32 @@ def mentions(text):
             yield text.count("\n", 0, m.start()) + 1, m.group(1), m.start(1), m.end(1)
 
 
+# A release that an install step pins. It must be the latest past release, so
+# that a person who copies the step gets a release that exists and is current.
+PINS = [re.compile(r"\bTAG=v(\d+\.\d+\.\d+)\b"), re.compile(r"\bboxfork==(\d+\.\d+\.\d+)\b")]
+
+
+def latest(past):
+    return max(past, key=lambda v: tuple(int(n) for n in v.split("."))) if past else None
+
+
 def check():
     past, plan, _ = releases()
     bad = 0
+    newest = latest(past)
     for path in files():
         try:
             with open(path, encoding="utf-8") as f:
                 text = f.read()
         except FileNotFoundError:
             continue
+        for rx in PINS:
+            for m in rx.finditer(text):
+                if m.group(1) != newest:
+                    line = text.count("\n", 0, m.start()) + 1
+                    print(f"{path}:{line}: the install step pins {m.group(1)}, and the latest release in {CHANGELOG} is {newest}. "
+                          f"scripts/set_version.sh changes the pins")
+                    bad += 1
         for line, version, _, _ in mentions(text):
             if version not in past and version != plan:
                 print(f"{path}:{line}: release {version} is not a release in {CHANGELOG}, "
