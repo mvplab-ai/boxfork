@@ -31,9 +31,26 @@ Do these checks in this sequence, and stop at the first one that applies:
 3. If `boxfork info` says `could not be reached`, no daemon answers at that address. Tell the person. Do not install or start a daemon yourself.
 4. If it says `no API key`, the person must give the key in `BOXFORK_API_KEY`. Ask the person to set it. Do not read the key file yourself.
 5. If the command `boxfork` is missing, run `python3 -c "import boxfork"`. If that works, use the Python SDK.
-   If neither is there on a Mac, the person can install the CLI and `boxfork mcp` without `sudo`, from release 0.5.0.
-   Give the person this command, and run it only after a yes: `curl -fsSL https://github.com/mvplab-ai/boxfork/releases/latest/download/install-client.sh | sh`.
-   It puts the program in `~/.local/bin/boxfork`, and it installs no daemon.
+   If neither is there on a Mac, the person can install the CLI and `boxfork mcp` without `sudo`.
+   Give the person these steps, and run them only after a yes. They download one release, verify it, and only then run the script:
+
+   ```sh
+   TAG=v0.5.1
+   ARCH=$( [ "$(sysctl -n hw.optional.arm64 2>/dev/null)" = 1 ] && echo arm64 || echo amd64 )
+   mkdir -p "boxfork-$TAG" && cd "boxfork-$TAG"
+   for f in install-client.sh "boxfork-darwin-$ARCH.tar.gz" SHA256SUMS; do
+     curl -fsSLO "https://github.com/mvplab-ai/boxfork/releases/download/$TAG/$f"
+   done
+   shasum -a 256 -c SHA256SUMS --ignore-missing
+   for f in install-client.sh "boxfork-darwin-$ARCH.tar.gz"; do
+     gh attestation verify "$f" --repo mvplab-ai/boxfork \
+       --signer-workflow mvplab-ai/boxfork/.github/workflows/release.yml --source-ref "refs/tags/$TAG"
+   done
+   sh install-client.sh --from "./boxfork-darwin-$ARCH.tar.gz"
+   ```
+
+   If `shasum` or `gh attestation verify` fails, stop. Do not run the script, and tell the person.
+   Never pipe a downloaded script into a shell. The script puts the program in `~/.local/bin/boxfork`, and it installs no daemon.
 6. If you have no shell and no boxfork tools, stop. Tell the person that boxfork needs a machine that they control. Give the link <https://boxfork.dev/self-hosting/>.
 
 In Claude Code, the plugin `boxfork` gives the MCP server and this skill together.

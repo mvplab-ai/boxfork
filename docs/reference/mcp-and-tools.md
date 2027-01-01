@@ -64,13 +64,9 @@ It writes its log on the standard error output. The standard output has only pro
 The command calls the daemon through the HTTP API. It does not start a daemon.
 
 `boxfork mcp` is a command of the program `boxfork`. From release 0.5.0, a release has that program for Linux and for macOS.
-On a Mac, this command puts it in `~/.local/bin`, without `sudo`:
+On a Mac, `install-client.sh` puts it in `~/.local/bin`, without `sudo`.
+[Install the client on a Mac](../install.md#install-the-client-on-a-mac) gives the steps: they verify the script and the archive before the script runs.
 
-```sh
-curl -fsSL https://github.com/mvplab-ai/boxfork/releases/latest/download/install-client.sh | sh
-```
-
-[Install the client on a Mac](../install.md#install-the-client-on-a-mac) gives the steps of the script.
 Release 0.4.1 and the releases before it have the program for Linux only. With them, build it on macOS from the source with `make build`, which needs Go 1.26 or later.
 [Which machine needs what](../self-hosting.md#which-machine-needs-what) gives each part for a host and for your own computer.
 

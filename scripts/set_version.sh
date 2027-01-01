@@ -32,6 +32,14 @@ edit docs/install.md "s|ghcr.io/mvplab-ai/boxfork:[0-9][0-9.]*|ghcr.io/mvplab-ai
 # before "version" is the field of "info".
 edit docs/reference/openapi.json "s/^    \"version\": \".*\",$/    \"version\": \"$v\",/"
 
+# The release that the install steps of the docs pin: each "TAG=vX.Y.Z" and
+# "boxfork==X.Y.Z". scripts/version_check.py requires the latest release.
+git ls-files '*.md' '*.mdx' site/public/llms.txt | while IFS= read -r f; do
+	if grep -Eq 'TAG=v[0-9]+\.[0-9]+\.[0-9]+|boxfork==[0-9]+\.[0-9]+\.[0-9]+' "$f"; then
+		sed -E "s/TAG=v[0-9]+\.[0-9]+\.[0-9]+/TAG=v$v/g; s/boxfork==[0-9]+\.[0-9]+\.[0-9]+/boxfork==$v/g" "$f" >"$f.new" && cat "$f.new" >"$f" && rm -f "$f.new"
+	fi
+done
+
 echo "version $v in:"
 grep -n "^appVersion: \"$v\"$" operator/chart/Chart.yaml /dev/null
 grep -n "^version = \"$v\"$" sdk/python/pyproject.toml /dev/null
@@ -42,3 +50,4 @@ grep -n "^__version__ = \"$v\"$" integrations/openenv/src/boxfork_openenv/__init
 grep -n "^  \"version\": \"$v\",$" skills/boxfork/.claude-plugin/plugin.json /dev/null
 grep -n "ghcr.io/mvplab-ai/boxfork:$v" docs/install.md /dev/null
 grep -n "^    \"version\": \"$v\",$" docs/reference/openapi.json /dev/null
+git grep -c "TAG=v$v" -- '*.md' '*.mdx' || true
