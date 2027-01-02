@@ -17,6 +17,7 @@ These changes are planned for release 0.6.1.
   A daemon of 0.4.1 or earlier sends no empty line, and the client keeps the wait that it had.
 - With `X-Boxfork-Beat`, the daemon sends status 200 and the header before it wakes or resets a sandbox. It sends empty lines during that wait, and a failure after the status line is an error event with its code.
 - After the input of `boxfork mcp` ends, only a streamed `sandbox_exec` that waits for the answer header stops at once. Other calls keep the 5-second grace.
+- The Python and TypeScript SDKs give `NotFound` for a code of a missing thing, such as `sandbox_not_found`, also in an error event after status 200. A sandbox killed while the daemon wakes it gave a plain `APIError` before.
 
 ## 0.6.0 - 1 January 2027
 
