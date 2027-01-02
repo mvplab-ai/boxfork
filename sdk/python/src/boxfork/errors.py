@@ -164,10 +164,15 @@ class LeftBehind(BoxforkError):
         self.result = result
 
 
+#: The codes that the daemon gives with status 404. A streamed command can
+#: report one in an error event after status 200, so the code decides too.
+NOT_FOUND_CODES = frozenset({"not_found", "sandbox_not_found", "snapshot_not_found", "pool_not_found", "volume_not_found"})
+
+
 def from_response(status: int, code: str, message: str) -> APIError:
     if status == 401:
         return Unauthorized(status, code, message)
-    if status == 404:
+    if status == 404 or code in NOT_FOUND_CODES:
         return NotFound(status, code, message)
     if code == "gpu_unavailable":
         return GPUUnavailable(status, code, message)

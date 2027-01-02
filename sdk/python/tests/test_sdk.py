@@ -2374,6 +2374,24 @@ class TestToolkitKeepsToItsOwn(Base):
             self.assertIn(say, str(caught.exception))
 
 
+class TestErrorsAfterTheStatusLine(unittest.TestCase):
+    """A streamed command reports an error after its status line, so the
+    status is 200 and only the code says what happened."""
+
+    def test_a_sandbox_that_is_gone_is_not_found(self):
+        from boxfork.errors import from_response
+        # A sandbox killed while the daemon wakes it gives its code in an
+        # error event after status 200.
+        gone = from_response(200, "sandbox_not_found", "no sandbox with that id")
+        self.assertIsInstance(gone, NotFound)
+        self.assertEqual((gone.status, gone.code), (200, "sandbox_not_found"))
+        self.assertIsInstance(from_response(404, "sandbox_not_found", "no sandbox with that id"), NotFound)
+        # Another code after status 200 is not NotFound.
+        full = from_response(200, "limit_reached", "the host is full")
+        self.assertIsInstance(full, APIError)
+        self.assertNotIsInstance(full, NotFound)
+
+
 class TestToolkitOnADaemonOf041(unittest.TestCase):
     """A daemon of 0.4.1, whose tools refuse metadata and which has no
     trusted level: the test server with --like-0.4.1 answers as that release

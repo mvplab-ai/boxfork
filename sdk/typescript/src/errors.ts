@@ -60,9 +60,13 @@ export class BridgeCut extends BoxforkError {}
  */
 export class CloseNotConfirmed extends BoxforkError {}
 
+// The codes that the daemon gives with status 404. A streamed command can
+// report one in an error event after status 200, so the code decides too.
+const NOT_FOUND_CODES = new Set(["not_found", "sandbox_not_found", "snapshot_not_found", "pool_not_found", "volume_not_found"]);
+
 export function fromResponse(status: number, code: string, message: string): APIError {
   if (status === 401) return new Unauthorized(status, code, message);
-  if (status === 404) return new NotFound(status, code, message);
+  if (status === 404 || NOT_FOUND_CODES.has(code)) return new NotFound(status, code, message);
   if (code === "gpu_unavailable") return new GPUUnavailable(status, code, message);
   if (code === "gpu_check_failed") return new GPUCheckFailed(status, code, message);
   if (code === "sandbox_reset") return new SandboxReset(status, code, message);
