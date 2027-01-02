@@ -523,7 +523,32 @@ func token() string {
 	return hex.EncodeToString(b[:])
 }
 
-func (k *Kit) exec(ctx context.Context, args json.RawMessage) Result {
+// CaptureBytes is the most of each output stream of a command that a tool
+// call keeps.
+const CaptureBytes = captureBytes
+
+// BackgroundBytes is the most of the output of the start command of a
+// background command that a tool call keeps.
+const BackgroundBytes = 4096
+
+// ExecCall is the parsed arguments of sandbox_exec, ready to run.
+type ExecCall struct {
+	SandboxID  string
+	Command    string
+	Cwd        string
+	Background bool
+	// Timeout is the limit of a foreground command. A background start
+	// keeps its own limit of 30 seconds.
+	Timeout time.Duration
+	// Log is the path of the output of a background command.
+	Log string
+	// Argv is the start command of a background command.
+	Argv []string
+}
+
+// ParseExec reads and checks the arguments of sandbox_exec. A non-nil
+// Result is the refusal to give the model.
+func ParseExec(args json.RawMessage) (ExecCall, *Result) {
 	var a struct {
 		SandboxID      string   `json:"sandbox_id"`
 		Command        string   `json:"command"`
@@ -532,38 +557,49 @@ func (k *Kit) exec(ctx context.Context, args json.RawMessage) Result {
 		Background     bool     `json:"background"`
 	}
 	if bad := decode(args, &a); bad != nil {
-		return *bad
+		return ExecCall{}, bad
 	}
 	if a.SandboxID == "" {
-		return fail(CodeInvalid, needID)
+		r := fail(CodeInvalid, needID)
+		return ExecCall{}, &r
 	}
 	if strings.TrimSpace(a.Command) == "" {
-		return fail(CodeInvalid, "Invalid arguments: command is empty.")
+		r := fail(CodeInvalid, "Invalid arguments: command is empty.")
+		return ExecCall{}, &r
 	}
+	c := ExecCall{SandboxID: a.SandboxID, Command: a.Command, Cwd: a.Cwd, Background: a.Background}
 	if a.Background {
-		return k.background(ctx, a.SandboxID, a.Command, a.Cwd)
+		c.Log = ScratchDir + "/boxfork-bg-" + token() + ".log"
+		// $0 is the log and $1 the command, so neither needs quoting here.
+		script := `nohup sh -c "$1" > "$0" 2>&1 < /dev/null & echo $!`
+		c.Argv = []string{"sh", "-c", script, c.Log, a.Command}
+		return c, nil
 	}
-	timeout := DefaultExecTimeout
+	c.Timeout = DefaultExecTimeout
 	if a.TimeoutSeconds != nil {
-		timeout = seconds(*a.TimeoutSeconds)
-		if timeout <= 0 || timeout > maxExec {
-			return fail(CodeInvalid, "Invalid arguments: timeout_seconds must be more than 0 and at most %d. For longer work set background to true.", int(maxExec.Seconds()))
+		c.Timeout = seconds(*a.TimeoutSeconds)
+		if c.Timeout <= 0 || c.Timeout > maxExec {
+			r := fail(CodeInvalid, "Invalid arguments: timeout_seconds must be more than 0 and at most %d. For longer work set background to true.", int(maxExec.Seconds()))
+			return ExecCall{}, &r
 		}
 	}
-	res, err := k.Manager.Run(ctx, a.SandboxID, guest.RunSpec{Cmd: a.Command, Cwd: a.Cwd, TimeoutMS: timeout.Milliseconds()}, nil, captureBytes)
-	if err != nil {
-		return explain(err)
-	}
+	return c, nil
+}
+
+// ExecResult builds the result of a foreground sandbox_exec call from the
+// finished command. save writes the kept output when the text is cut; nil,
+// or an error from it, means the output could not be saved.
+func ExecResult(c ExecCall, res sandbox.Result, save func(path, text string) error) Result {
 	if res.Error != "" {
 		return fail("failed", "The command could not be started: %s", res.Error)
 	}
 	stdout, cutOut := middle(res.Stdout, modelChars)
 	stderr, cutErr := middle(res.Stderr, modelChars)
-	data := map[string]any{"sandbox_id": a.SandboxID, "exit_code": res.ExitCode, "stdout": stdout, "stderr": stderr}
+	data := map[string]any{"sandbox_id": c.SandboxID, "exit_code": res.ExitCode, "stdout": stdout, "stderr": stderr}
 	var b strings.Builder
 	switch {
 	case res.TimedOut:
-		fmt.Fprintf(&b, "The command was killed after %s without finishing. For long work, run it again with background set to true.\n", timeout)
+		fmt.Fprintf(&b, "The command was killed after %s without finishing. For long work, run it again with background set to true.\n", c.Timeout)
 		data["timed_out"] = true
 	case res.Signal != "":
 		fmt.Fprintf(&b, "The command was ended by signal %s.\n", res.Signal)
@@ -584,7 +620,7 @@ func (k *Kit) exec(ctx context.Context, args json.RawMessage) Result {
 		// The model got part of it; the rest must not be lost.
 		path := ScratchDir + "/boxfork-output-" + token() + ".txt"
 		full := "==== stdout ====\n" + res.Stdout + "\n==== stderr ====\n" + res.Stderr
-		if _, err := k.Manager.WriteFile(ctx, a.SandboxID, path, 0o644, strings.NewReader(full)); err == nil {
+		if save != nil && save(path, full) == nil {
 			fmt.Fprintf(&b, "The output was too long to show whole. All of it that was kept is in %s in the sandbox; read parts of it with sandbox_exec, for example with grep, head or tail.\n", path)
 			data["output_file"] = path
 		} else {
@@ -601,24 +637,45 @@ func (k *Kit) exec(ctx context.Context, args json.RawMessage) Result {
 	return out
 }
 
-// background starts a command that outlives the call. Its output goes to a
-// log file in the sandbox.
-func (k *Kit) background(ctx context.Context, id, command, cwd string) Result {
-	log := ScratchDir + "/boxfork-bg-" + token() + ".log"
-	// $0 is the log and $1 the command, so neither needs quoting here.
-	script := `nohup sh -c "$1" > "$0" 2>&1 < /dev/null & echo $!`
-	res, err := k.Manager.Run(ctx, id, guest.RunSpec{Argv: []string{"sh", "-c", script, log, command}, Cwd: cwd, TimeoutMS: 30000}, nil, 4096)
-	if err != nil {
-		return explain(err)
-	}
+// BackgroundResult builds the result of the start of a background command
+// from the command that starts it.
+func BackgroundResult(c ExecCall, res sandbox.Result) Result {
 	if res.Error != "" || res.ExitCode != 0 {
 		return fail("failed", "The command could not be started in the background: %s", strings.TrimSpace(res.Error+" "+res.Stderr))
 	}
 	pid := strings.TrimSpace(res.Stdout)
 	return Result{
-		Text: fmt.Sprintf("Started in the background with process id %s. Its output goes to %s in the sandbox: read it with sandbox_exec, for example \"tail -n 50 %s\". Check whether it still runs with \"kill -0 %s\".", pid, log, log, pid),
-		Data: map[string]any{"sandbox_id": id, "pid": pid, "log_file": log},
+		Text: fmt.Sprintf("Started in the background with process id %s. Its output goes to %s in the sandbox: read it with sandbox_exec, for example \"tail -n 50 %s\". Check whether it still runs with \"kill -0 %s\".", pid, c.Log, c.Log, pid),
+		Data: map[string]any{"sandbox_id": c.SandboxID, "pid": pid, "log_file": c.Log},
 	}
+}
+
+func (k *Kit) exec(ctx context.Context, args json.RawMessage) Result {
+	c, bad := ParseExec(args)
+	if bad != nil {
+		return *bad
+	}
+	if c.Background {
+		return k.background(ctx, c)
+	}
+	res, err := k.Manager.Run(ctx, c.SandboxID, guest.RunSpec{Cmd: c.Command, Cwd: c.Cwd, TimeoutMS: c.Timeout.Milliseconds()}, nil, captureBytes)
+	if err != nil {
+		return explain(err)
+	}
+	return ExecResult(c, res, func(path, text string) error {
+		_, err := k.Manager.WriteFile(ctx, c.SandboxID, path, 0o644, strings.NewReader(text))
+		return err
+	})
+}
+
+// background starts a command that outlives the call. Its output goes to a
+// log file in the sandbox.
+func (k *Kit) background(ctx context.Context, c ExecCall) Result {
+	res, err := k.Manager.Run(ctx, c.SandboxID, guest.RunSpec{Argv: c.Argv, Cwd: c.Cwd, TimeoutMS: 30000}, nil, BackgroundBytes)
+	if err != nil {
+		return explain(err)
+	}
+	return BackgroundResult(c, res)
 }
 
 func (k *Kit) readFile(ctx context.Context, args json.RawMessage) Result {

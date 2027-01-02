@@ -78,6 +78,13 @@ func joinVia(t *testing.T, h http.Handler, d *apitest.Daemon, dir string, change
 	if change != nil {
 		change(sess)
 	}
+	return startAgent(t, d, dir, sess)
+}
+
+// startAgent connects an agent to a session that the test made, which may
+// talk to any backend.
+func startAgent(t *testing.T, d *apitest.Daemon, dir string, sess *mcp.Session) *agent {
+	t.Helper()
 	a := &agent{t: t, d: d, dir: dir, sess: sess, done: make(chan error, 1), replies: map[string]obj{}}
 	a.cond = sync.NewCond(&a.mu)
 	inR, inW := io.Pipe()
