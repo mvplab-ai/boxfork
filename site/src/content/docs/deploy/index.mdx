@@ -24,7 +24,7 @@ On a Linux machine, the installer installs gVisor and the service. On a GPU mach
 Verify the release before the installer runs as root:
 
 ```sh
-TAG=v0.5.1
+TAG=v0.6.0
 ARCH=$(uname -m | sed 's/x86_64/amd64/; s/aarch64/arm64/')
 mkdir -p "boxfork-$TAG" && cd "boxfork-$TAG"
 for f in install.sh "boxfork-linux-$ARCH.tar.gz" SHA256SUMS; do

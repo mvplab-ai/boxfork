@@ -4,11 +4,9 @@ This page lists the changes of each release of boxfork that a user sees. It is f
 Each release has these parts, when it has items for them: Added, Changed, Fixed and Security.
 The notes of each release on [GitHub Releases](https://github.com/mvplab-ai/boxfork/releases) list each commit.
 
-To upgrade a machine, run the install command again. [docs/self-hosting.md](docs/self-hosting.md#upgrade) gives the steps.
+To upgrade a machine, do the verified install steps again with the new `TAG`. [docs/self-hosting.md](docs/self-hosting.md#upgrade) gives the steps.
 
-## Unreleased
-
-These changes are planned for release 0.6.0.
+## 0.6.0 - 1 January 2027
 
 Read this item before you upgrade:
 

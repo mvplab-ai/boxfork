@@ -58,7 +58,7 @@ You need `curl`, `sha256sum` and the [GitHub CLI](https://cli.github.com), signe
 1. Select the release and the chip type, and download the files:
 
    ```sh
-   TAG=v0.5.1
+   TAG=v0.6.0
    ARCH=$(uname -m | sed 's/x86_64/amd64/; s/aarch64/arm64/')
    mkdir -p "boxfork-$TAG" && cd "boxfork-$TAG"
    for f in install.sh "boxfork-linux-$ARCH.tar.gz" SHA256SUMS; do
@@ -236,7 +236,7 @@ The daemon stays on the Linux machine. Release 0.4.1 and the releases before it 
 Do these steps on the Mac, without `sudo`. They verify the files before the script runs. You need the [GitHub CLI](https://cli.github.com), signed in with `gh auth login`.
 
 ```sh
-TAG=v0.5.1
+TAG=v0.6.0
 ARCH=$( [ "$(sysctl -n hw.optional.arm64 2>/dev/null)" = 1 ] && echo arm64 || echo amd64 )
 mkdir -p "boxfork-$TAG" && cd "boxfork-$TAG"
 for f in install-client.sh "boxfork-darwin-$ARCH.tar.gz" SHA256SUMS; do
@@ -606,7 +606,7 @@ sudo sh install.sh --engine-only
 sudo docker run -d --name boxfork --restart unless-stopped \
   -v /var/run/docker.sock:/var/run/docker.sock \
   -v /var/lib/boxfork:/var/lib/boxfork \
-  -p 127.0.0.1:7070:7070 ghcr.io/mvplab-ai/boxfork:0.5.1
+  -p 127.0.0.1:7070:7070 ghcr.io/mvplab-ai/boxfork:0.6.0
 sudo cat /var/lib/boxfork/api-key
 ```
 

@@ -25,7 +25,7 @@ import HowItWorks from '../../components/HowItWorks.astro';
 <div class="bf-install">
 
 ```sh frame="none"
-TAG=v0.5.1
+TAG=v0.6.0
 ARCH=$(uname -m | sed 's/x86_64/amd64/; s/aarch64/arm64/')
 mkdir -p "boxfork-$TAG" && cd "boxfork-$TAG"
 for f in install.sh "boxfork-linux-$ARCH.tar.gz" SHA256SUMS; do
