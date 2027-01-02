@@ -48,14 +48,28 @@ The installer needs root, and it sets up gVisor.
 On macOS, gVisor does not run. Use the Mac as the client of a daemon on a Linux machine.
 A daemon on a Mac starts only with `--isolation container`, which you give for code that you trust only: each sandbox is then a plain container.
 
+On the Linux machine, download one release, verify it, and then run its installer.
+The installer runs as root, so run it only after both checks pass. The checks need the [GitHub CLI](https://cli.github.com), signed in.
+
 ```sh
-curl -fsSL https://github.com/mvplab-ai/boxfork/releases/latest/download/install.sh | sudo sh   # on a Linux machine
-curl -fsSL https://github.com/mvplab-ai/boxfork/releases/latest/download/install-client.sh | sh # the CLI and boxfork mcp on a Mac
-python3 -m venv .venv && . .venv/bin/activate && pip install boxfork                            # the Python SDK
+TAG=v0.6.0
+ARCH=$(uname -m | sed 's/x86_64/amd64/; s/aarch64/arm64/')
+mkdir -p "boxfork-$TAG" && cd "boxfork-$TAG"
+for f in install.sh "boxfork-linux-$ARCH.tar.gz" SHA256SUMS; do
+  curl -fsSLO "https://github.com/mvplab-ai/boxfork/releases/download/$TAG/$f"
+done
+sha256sum -c SHA256SUMS --ignore-missing                  # the files match the checksums of the release
+for f in install.sh "boxfork-linux-$ARCH.tar.gz"; do      # the release workflow built them from the tag
+  gh attestation verify "$f" --repo mvplab-ai/boxfork \
+    --signer-workflow mvplab-ai/boxfork/.github/workflows/release.yml --source-ref "refs/tags/$TAG"
+done
+sudo sh install.sh --from "./boxfork-linux-$ARCH.tar.gz"  # only after both checks pass
 ```
 
-Your laptop needs only a client. From release 0.5.0, the second command puts the CLI and `boxfork mcp` in `~/.local/bin` on a Mac, without `sudo`.
-It installs no daemon. With release 0.4.1 and the releases before it, build the client on a Mac from the source with Go.
+For the Python SDK: `python3 -m venv .venv && . .venv/bin/activate && pip install boxfork==0.6.0`.
+
+Your laptop needs only a client. [Install the client on a Mac](docs/install.md#install-the-client-on-a-mac) gives the same steps for `install-client.sh`: it puts the CLI and `boxfork mcp` in `~/.local/bin`, without `sudo`.
+It installs no daemon. [Install a verified release](docs/install.md#install-a-verified-release) tells what each check proves. With release 0.4.1 and the releases before it, build the client on a Mac from the source with Go.
 [Which machine needs what](docs/self-hosting.md#which-machine-needs-what) gives each part.
 
 <!-- example: python; prints: hello -->
@@ -196,11 +210,10 @@ The [quickstart](https://boxfork.dev/start/quickstart/) takes 5 minutes.
 
 ### Install it on a Linux machine
 
-One command installs gVisor and the service.
-On a GPU machine, the command also installs the NVIDIA Container Toolkit.
+Do the steps of [Install boxfork](#install-boxfork) on the machine. The installer installs gVisor and the service.
+On a GPU machine, it also installs the NVIDIA Container Toolkit. Then:
 
 ```sh
-curl -fsSL https://github.com/mvplab-ai/boxfork/releases/latest/download/install.sh | sudo sh
 export BOXFORK_API_KEY="$(sudo cat /var/lib/boxfork/api-key)"
 boxfork info
 ```
@@ -209,13 +222,7 @@ The section [Self-hosting](#self-hosting-for-the-person-who-runs-the-machine) be
 
 ### Use it from a terminal
 
-On the Linux machine, the installer put `boxfork` on the `PATH`. On a Mac, install the client with this command, from release 0.5.0:
-
-```sh
-curl -fsSL https://github.com/mvplab-ai/boxfork/releases/latest/download/install-client.sh | sh
-```
-
-[Install the client on a Mac](docs/install.md#install-the-client-on-a-mac) gives what the script does, and what to do with a file that a browser downloaded.
+On the Linux machine, the installer put `boxfork` on the `PATH`. On a Mac, do the steps of [Install the client on a Mac](docs/install.md#install-the-client-on-a-mac). They verify `install-client.sh` and the archive before the script runs.
 
 ```sh
 boxfork create --image python:3.12       # prints a sandbox id
@@ -422,9 +429,20 @@ A GPU machine needs the NVIDIA driver from its machine image. The machine needs 
 ### Host it on one machine
 
 ```sh
-# 1. On the machine: install Docker if it is missing, gVisor, boxfork and its service.
+# 1. On the machine: download and verify a release, then install Docker if it is missing, gVisor, boxfork and its service.
 #    At the end of the output, the line "isolation" must show "gvisor", and the test sandbox must pass.
-curl -fsSL https://github.com/mvplab-ai/boxfork/releases/latest/download/install.sh | sudo sh
+TAG=v0.6.0
+ARCH=$(uname -m | sed 's/x86_64/amd64/; s/aarch64/arm64/')
+mkdir -p "boxfork-$TAG" && cd "boxfork-$TAG"
+for f in install.sh "boxfork-linux-$ARCH.tar.gz" SHA256SUMS; do
+  curl -fsSLO "https://github.com/mvplab-ai/boxfork/releases/download/$TAG/$f"
+done
+sha256sum -c SHA256SUMS --ignore-missing                  # the files match the checksums of the release
+for f in install.sh "boxfork-linux-$ARCH.tar.gz"; do      # the release workflow built them from the tag
+  gh attestation verify "$f" --repo mvplab-ai/boxfork \
+    --signer-workflow mvplab-ai/boxfork/.github/workflows/release.yml --source-ref "refs/tags/$TAG"
+done
+sudo sh install.sh --from "./boxfork-linux-$ARCH.tar.gz"  # only after both checks pass
 
 # 2. On the machine: get the API key. Only root can read the file.
 export BOXFORK_API_KEY="$(sudo cat /var/lib/boxfork/api-key)"
@@ -438,11 +456,11 @@ boxfork kill $id
 ssh -N -L 7070:127.0.0.1:7070 <user>@<machine> &
 export BOXFORK_URL=http://127.0.0.1:7070
 export BOXFORK_API_KEY=<the key from step 2>
-python3 -m venv .venv && . .venv/bin/activate && pip install boxfork
-curl -fsSL https://github.com/mvplab-ai/boxfork/releases/latest/download/install-client.sh | sh
+python3 -m venv .venv && . .venv/bin/activate && pip install boxfork==0.6.0
+#    On a Mac, the client: the steps of docs/install.md#install-the-client-on-a-mac.
 ```
 
-[Verify a release](docs/install.md#verify-a-release) tells you how to make sure that the files are the files that the project built.
+[Install a verified release](docs/install.md#install-a-verified-release) tells what each check proves.
 The CLI on your own computer is the same program, built for your computer. From release 0.5.0, `install-client.sh` puts it in `~/.local/bin` on a Mac, without `sudo`.
 On Linux, the archive of a release has it. Elsewhere, `make build` puts it in `bin/boxfork`.
 
@@ -451,8 +469,10 @@ On Linux, the archive of a release has it. Elsewhere, `make build` puts it in `b
 For clients outside a private network, serve the API over HTTPS.
 You need a domain name that points to the machine. The installer gets a certificate for it with certbot, and certbot renews it:
 
+In the folder of the files that you verified:
+
 ```sh
-curl -fsSL https://github.com/mvplab-ai/boxfork/releases/latest/download/install.sh | sudo sh -s -- \
+sudo sh install.sh --from "./boxfork-linux-$ARCH.tar.gz" \
   --tls-domain box.example.com \
   --tls-acme-server https://acme-staging-v02.api.letsencrypt.org/directory
 ```
@@ -523,7 +543,7 @@ The daemon makes the Docker network `boxfork` and the firewall chain `BOXFORK-ME
 | Keep the files of a sandbox before a restart of the machine, which ends the sandboxes | `boxfork snapshot <sandbox>` |
 | Before a move of the machine, keep the API key, the state file, the settings, the images of the snapshots and the volumes | [What is lost without each](docs/self-hosting.md#where-the-data-is) |
 | Find the cause of a problem | [docs/troubleshooting.md](docs/troubleshooting.md) |
-| Remove the service and the binary. The sandboxes, the data, Docker and gVisor stay. | `curl -fsSL https://github.com/mvplab-ai/boxfork/releases/latest/download/install.sh \| sudo sh -s -- --uninstall` |
+| Remove the service and the binary. The sandboxes, the data, Docker and gVisor stay. | In the folder of the files that you verified: `sudo sh install.sh --uninstall` |
 
 ### Three rules for safety
 

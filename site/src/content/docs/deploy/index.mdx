@@ -20,10 +20,22 @@ description: Run boxfork on one Linux machine, on AWS or Google Cloud, on Kubern
 ## One machine
 
 One binary changes a Linux machine with Docker into a sandbox service. There is no Kubernetes, no database and no account.
-On a Linux machine, one command installs gVisor and the service. On a GPU machine, it also installs the NVIDIA Container Toolkit.
+On a Linux machine, the installer installs gVisor and the service. On a GPU machine, it also installs the NVIDIA Container Toolkit.
+Verify the release before the installer runs as root:
 
 ```sh
-curl -fsSL https://github.com/mvplab-ai/boxfork/releases/latest/download/install.sh | sudo sh
+TAG=v0.6.0
+ARCH=$(uname -m | sed 's/x86_64/amd64/; s/aarch64/arm64/')
+mkdir -p "boxfork-$TAG" && cd "boxfork-$TAG"
+for f in install.sh "boxfork-linux-$ARCH.tar.gz" SHA256SUMS; do
+  curl -fsSLO "https://github.com/mvplab-ai/boxfork/releases/download/$TAG/$f"
+done
+sha256sum -c SHA256SUMS --ignore-missing
+for f in install.sh "boxfork-linux-$ARCH.tar.gz"; do
+  gh attestation verify "$f" --repo mvplab-ai/boxfork \
+    --signer-workflow mvplab-ai/boxfork/.github/workflows/release.yml --source-ref "refs/tags/$TAG"
+done
+sudo sh install.sh --from "./boxfork-linux-$ARCH.tar.gz"
 ```
 
 [Host it on one machine](/self-hosting/#host-it-on-one-machine-step-by-step) gives each step, from the install to a client on your own computer.

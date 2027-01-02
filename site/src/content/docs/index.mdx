@@ -24,11 +24,22 @@ import HowItWorks from '../../components/HowItWorks.astro';
 
 <div class="bf-install">
 
-```sh frame="none" wrap
-curl -fsSL https://github.com/mvplab-ai/boxfork/releases/latest/download/install.sh | sudo sh
+```sh frame="none"
+TAG=v0.6.0
+ARCH=$(uname -m | sed 's/x86_64/amd64/; s/aarch64/arm64/')
+mkdir -p "boxfork-$TAG" && cd "boxfork-$TAG"
+for f in install.sh "boxfork-linux-$ARCH.tar.gz" SHA256SUMS; do
+  curl -fsSLO "https://github.com/mvplab-ai/boxfork/releases/download/$TAG/$f"
+done
+sha256sum -c SHA256SUMS --ignore-missing
+for f in install.sh "boxfork-linux-$ARCH.tar.gz"; do
+  gh attestation verify "$f" --repo mvplab-ai/boxfork \
+    --signer-workflow mvplab-ai/boxfork/.github/workflows/release.yml --source-ref "refs/tags/$TAG"
+done
+sudo sh install.sh --from "./boxfork-linux-$ARCH.tar.gz"
 ```
 
-The command installs boxfork on a Linux machine. Your laptop needs only a client: see [which machine needs what](/self-hosting/#which-machine-needs-what).
+These steps verify a release and install boxfork on a Linux machine. [Install a verified release](/install/#install-a-verified-release) tells what each check proves. Your laptop needs only a client: see [which machine needs what](/self-hosting/#which-machine-needs-what).
 
 **Give this to your agent:** [boxfork.dev/llms.txt](/llms.txt). It tells an agent how to find boxfork, when to ask you first, and how to use a sandbox.
 

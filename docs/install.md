@@ -14,7 +14,7 @@ To compare all ways to host boxfork, and to operate the service after the instal
 
 ## In short
 
-- Install a release from [GitHub Releases](https://github.com/mvplab-ai/boxfork/releases) with one command, or build a release with `make dist`.
+- Download a release from [GitHub Releases](https://github.com/mvplab-ai/boxfork/releases), verify its checksums and attestations, and run its installer. Or build a release with `make dist`.
 - The installer installs Docker if it is missing, gVisor, the NVIDIA Container Toolkit on a GPU machine, the `boxfork` binary and a service.
 - The API listens only on the machine itself. Reach it through an SSH tunnel with the key in `/var/lib/boxfork/api-key`.
 - Run the installer again to upgrade boxfork or to change a setting. Run it with `--uninstall` to remove boxfork.
@@ -48,33 +48,20 @@ A release contains these files:
 
 Release 0.4.1 and the releases before it have no program for macOS and no `install-client.sh`.
 
-### Install the latest release with one command
+### Install a verified release
 
-Run this command on the machine:
+Do these steps on the machine. They download one release, prove that the project built each file, and then run the installer from those files.
+The installer runs as root, because it installs Docker, gVisor and a systemd service. So read it, and run it only after the checks pass.
 
-```sh
-curl -fsSL https://github.com/mvplab-ai/boxfork/releases/latest/download/install.sh | sudo sh
-```
+You need `curl`, `sha256sum` and the [GitHub CLI](https://cli.github.com), signed in with `gh auth login`.
 
-The installer downloads the archive of its release for the chip type of the machine.
-It gets the checksum of the archive from the release over HTTPS, and it installs only an archive with that checksum.
-Then it does the steps of [2. Install](#2-install).
-
-To give options to the installer, put them after `sh -s --`, for example `| sudo sh -s -- --isolation gvisor`.
-To install a specific release, replace `latest/download` with `download/<tag>`, for example `download/v0.1.0`.
-
-If the page GitHub Releases has no release, build a release yourself, as [Build a release yourself](#build-a-release-yourself) tells.
-
-### Verify a release
-
-The command above runs the installer before you can read it.
-To make sure that the files are the files that the project built, download them and verify them first.
-
-1. Download the files for the machine:
+1. Select the release and the chip type, and download the files:
 
    ```sh
-   TAG=v0.1.0
-   for f in install.sh boxfork-linux-amd64.tar.gz SHA256SUMS; do
+   TAG=v0.6.0
+   ARCH=$(uname -m | sed 's/x86_64/amd64/; s/aarch64/arm64/')
+   mkdir -p "boxfork-$TAG" && cd "boxfork-$TAG"
+   for f in install.sh "boxfork-linux-$ARCH.tar.gz" SHA256SUMS; do
      curl -fsSLO "https://github.com/mvplab-ai/boxfork/releases/download/$TAG/$f"
    done
    ```
@@ -85,10 +72,10 @@ To make sure that the files are the files that the project built, download them 
    sha256sum -c SHA256SUMS --ignore-missing
    ```
 
-3. Make sure that the release workflow of `mvplab-ai/boxfork` built each file from the tag, with the [GitHub CLI](https://cli.github.com):
+3. Make sure that the release workflow of `mvplab-ai/boxfork` built each file from the tag:
 
    ```sh
-   for f in boxfork-linux-amd64.tar.gz install.sh; do
+   for f in install.sh "boxfork-linux-$ARCH.tar.gz"; do
      gh attestation verify "$f" --repo mvplab-ai/boxfork \
        --signer-workflow mvplab-ai/boxfork/.github/workflows/release.yml \
        --source-ref "refs/tags/$TAG"
@@ -98,18 +85,28 @@ To make sure that the files are the files that the project built, download them 
    The command shows the workflow and the commit that built the file.
    It fails if no attestation of the file comes from the workflow `.github/workflows/release.yml` of `mvplab-ai/boxfork`, in a run for the tag `$TAG`.
    Keep the options `--signer-workflow` and `--source-ref`. Without them, the command also accepts an attestation from a different workflow of the repository, or from a run for a different branch or tag.
-4. Install from the files that you verified:
+
+4. Read the installer: `less install.sh`. [2. Install](#2-install) gives each step that it does.
+
+5. Install from the files that you verified:
 
    ```sh
-   sudo sh install.sh --from ./boxfork-linux-amd64.tar.gz
+   sudo sh install.sh --from "./boxfork-linux-$ARCH.tar.gz"
    ```
 
-To verify the client for a Mac, do the same steps on the Mac, with these changes:
+   The installer compares the checksum of the archive again, and it downloads no other boxfork file.
+   To give options to the installer, add them to this command, for example `--tls-domain box.example.com`.
 
-- In step 1, download `install-client.sh`, `SHA256SUMS` and the archive for the chip of the Mac: `boxfork-darwin-arm64.tar.gz` for an Apple chip, `boxfork-darwin-amd64.tar.gz` for an Intel chip.
-- In step 2, use `shasum -a 256 -c SHA256SUMS --ignore-missing`.
-- In step 3, verify `install-client.sh` and the archive.
-- In step 4, install without `sudo`: `sh install-client.sh --from ./boxfork-darwin-arm64.tar.gz`. The script compares the checksum again, and it downloads nothing.
+If a check fails, stop, and do not run the installer. Tell us at support@mvplab.ai.
+To install a different release, change `TAG`. [GitHub Releases](https://github.com/mvplab-ai/boxfork/releases) lists the tags.
+If the page GitHub Releases has no release, build a release yourself, as [Build a release yourself](#build-a-release-yourself) tells.
+
+### Verify a release
+
+The steps of [Install a verified release](#install-a-verified-release) are the verification: steps 2 and 3 prove that the files are the files that the project built.
+A file that changed after the release fails step 2 or step 3, and so does a file of a different tag.
+
+For the client on a Mac, [Install the client on a Mac](#install-the-client-on-a-mac) gives the same steps.
 
 Step 3 reads the attestations from GitHub. To use the attestation file of the release, download `boxfork-<version>.sigstore.json` and add `--bundle boxfork-<version>.sigstore.json` to the command.
 The images on GHCR have attestations too:
@@ -119,6 +116,18 @@ gh attestation verify oci://ghcr.io/mvplab-ai/boxfork-operator:0.1.0 --repo mvpl
   --signer-workflow mvplab-ai/boxfork/.github/workflows/release.yml \
   --source-ref refs/tags/v0.1.0
 ```
+
+### Install the latest release with one command
+
+**Caution:** This command runs the installer as root before you can read or verify it. Use [Install a verified release](#install-a-verified-release) instead, unless you accept that.
+
+```sh
+curl -fsSL https://github.com/mvplab-ai/boxfork/releases/latest/download/install.sh | sudo sh
+```
+
+The installer downloads the archive of its release for the chip type of the machine.
+It gets the checksum of the archive from the release over HTTPS, and it installs only an archive with that checksum.
+That does not prove who built the installer itself. To give options, put them after `sh -s --`, for example `| sudo sh -s -- --isolation gvisor`.
 
 ### Build a release yourself
 
@@ -137,7 +146,7 @@ The build then writes it into `install.sh`, `install-client.sh` and `cloud-start
 
 ## 2. Install
 
-If you used the command of [Install the latest release with one command](#install-the-latest-release-with-one-command), the installer did these steps already.
+If you did [Install a verified release](#install-a-verified-release), the installer did these steps already.
 To install from files on the machine:
 
 1. Copy the installer and the archive for the chip type of the machine to the machine.
@@ -224,24 +233,38 @@ From release 0.5.0, a release has the program `boxfork` for macOS, for an Apple 
 On a Mac, the program is the client: the CLI, and the MCP server `boxfork mcp` that a coding agent starts.
 The daemon stays on the Linux machine. Release 0.4.1 and the releases before it have no program for macOS. With them, build it from the source with `make build`.
 
-Run this command on the Mac, without `sudo`:
+Do these steps on the Mac, without `sudo`. They verify the files before the script runs. You need the [GitHub CLI](https://cli.github.com), signed in with `gh auth login`.
 
 ```sh
-curl -fsSL https://github.com/mvplab-ai/boxfork/releases/latest/download/install-client.sh | sh
+TAG=v0.6.0
+ARCH=$( [ "$(sysctl -n hw.optional.arm64 2>/dev/null)" = 1 ] && echo arm64 || echo amd64 )
+mkdir -p "boxfork-$TAG" && cd "boxfork-$TAG"
+for f in install-client.sh "boxfork-darwin-$ARCH.tar.gz" SHA256SUMS; do
+  curl -fsSLO "https://github.com/mvplab-ai/boxfork/releases/download/$TAG/$f"
+done
+shasum -a 256 -c SHA256SUMS --ignore-missing
+for f in install-client.sh "boxfork-darwin-$ARCH.tar.gz"; do
+  gh attestation verify "$f" --repo mvplab-ai/boxfork \
+    --signer-workflow mvplab-ai/boxfork/.github/workflows/release.yml \
+    --source-ref "refs/tags/$TAG"
+done
+sh install-client.sh --from "./boxfork-darwin-$ARCH.tar.gz"
 ```
 
-The script does these steps:
+If `shasum` or `gh attestation verify` fails, stop, and do not run the script. [Install a verified release](#install-a-verified-release) tells what each check proves.
+`ARCH` is `arm64` on a Mac with an Apple chip, also in a shell under Rosetta, and `amd64` on a Mac with an Intel chip.
+
+With `--from`, the script does these steps:
 
 1. It writes the steps that it will do: the address of the archive, the checksum and the folder.
-2. It downloads the archive for the chip of the Mac from its own release.
-   A shell under Rosetta on an Apple chip also gets the program for the Apple chip.
+2. It takes the archive of `--from`. Without `--from`, it downloads the archive for the chip of the Mac from its own release.
 3. It compares the SHA-256 of the archive with the checksum that the script contains. The release workflow wrote that checksum into the script.
    If the two are different, the script stops and installs nothing.
 4. It puts the program in `~/.local/bin/boxfork`. It replaces a `boxfork` that is there already.
 
 The script installs no daemon and starts nothing. It does not use `sudo`, and it changes no file other than the program: also no file of your shell.
-Run it again to upgrade the client.
-To see the steps and change nothing, add `--dry-run` after `sh -s --`, for example `| sh -s -- --dry-run`.
+Do the steps again with a new `TAG` to upgrade the client.
+To see the steps and change nothing, add `--dry-run` to the last command.
 To put the program in a different folder, add `--bin-dir <folder>`. `sh install-client.sh --help` gives all options, and [scripts/install-client.sh](../scripts/install-client.sh) has the code.
 
 If `~/.local/bin` is not on your `PATH`, the script tells you, and it gives this command for `zsh`, the shell of macOS:
@@ -583,7 +606,7 @@ sudo sh install.sh --engine-only
 sudo docker run -d --name boxfork --restart unless-stopped \
   -v /var/run/docker.sock:/var/run/docker.sock \
   -v /var/lib/boxfork:/var/lib/boxfork \
-  -p 127.0.0.1:7070:7070 ghcr.io/mvplab-ai/boxfork:0.5.1
+  -p 127.0.0.1:7070:7070 ghcr.io/mvplab-ai/boxfork:0.6.0
 sudo cat /var/lib/boxfork/api-key
 ```
 

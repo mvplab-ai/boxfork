@@ -20,14 +20,25 @@ import { Steps, Aside, Tabs, TabItem } from '@astrojs/starlight/components';
 
 <Steps>
 
-1. Install the latest release. One command installs gVisor and boxfork, and starts the daemon as a service:
+1. Download one release, verify it, and then install it. The installer runs as root, so run it only after both checks pass. The checks need the [GitHub CLI](https://cli.github.com), signed in:
 
    ```sh
-   curl -fsSL https://github.com/mvplab-ai/boxfork/releases/latest/download/install.sh | sudo sh
+   TAG=v0.6.0
+   ARCH=$(uname -m | sed 's/x86_64/amd64/; s/aarch64/arm64/')
+   mkdir -p "boxfork-$TAG" && cd "boxfork-$TAG"
+   for f in install.sh "boxfork-linux-$ARCH.tar.gz" SHA256SUMS; do
+     curl -fsSLO "https://github.com/mvplab-ai/boxfork/releases/download/$TAG/$f"
+   done
+   sha256sum -c SHA256SUMS --ignore-missing
+   for f in install.sh "boxfork-linux-$ARCH.tar.gz"; do
+     gh attestation verify "$f" --repo mvplab-ai/boxfork \
+       --signer-workflow mvplab-ai/boxfork/.github/workflows/release.yml --source-ref "refs/tags/$TAG"
+   done
+   sudo sh install.sh --from "./boxfork-linux-$ARCH.tar.gz"
    ```
 
-   On a GPU machine, the command also installs the NVIDIA Container Toolkit.
-   [Install](/install/#verify-a-release) tells you how to verify the files before you run them.
+   The installer installs gVisor and boxfork, and starts the daemon as a service. On a GPU machine, it also installs the NVIDIA Container Toolkit.
+   [Install a verified release](/install/#install-a-verified-release) tells what each check proves.
 
 2. Give the API key of the daemon to your terminal. Only root can read the key file:
 

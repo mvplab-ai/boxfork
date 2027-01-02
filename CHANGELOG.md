@@ -4,11 +4,9 @@ This page lists the changes of each release of boxfork that a user sees. It is f
 Each release has these parts, when it has items for them: Added, Changed, Fixed and Security.
 The notes of each release on [GitHub Releases](https://github.com/mvplab-ai/boxfork/releases) list each commit.
 
-To upgrade a machine, run the install command again. [docs/self-hosting.md](docs/self-hosting.md#upgrade) gives the steps.
+To upgrade a machine, do the verified install steps again with the new `TAG`. [docs/self-hosting.md](docs/self-hosting.md#upgrade) gives the steps.
 
-## Unreleased
-
-These changes are planned for release 0.6.0.
+## 0.6.0 - 1 January 2027
 
 Read this item before you upgrade:
 
@@ -17,6 +15,7 @@ Read this item before you upgrade:
 
 ### Changed
 
+- The install steps of the README, the site, the agent skill and `llms.txt` pin one release and verify it before the installer runs: `sha256sum -c SHA256SUMS`, then `gh attestation verify` of the installer and the archive, then `sh install.sh --from` the verified archive. The command that pipes `install.sh` into `sudo sh` stays only in [docs/install.md](docs/install.md), with a caution. `make docs-check` requires each pin to name the latest release, and `scripts/set_version.sh` changes the pins.
 - The default of `boxfork serve --isolation` is `gvisor`, not `auto` ([#216](https://github.com/mvplab-ai/boxfork/issues/216), decision 49).
   A daemon gives plain containers only when a person names them, and its error says what to do on Linux and on macOS.
   The installer and `cloud-startup.sh` write `gvisor` for a new machine. A run of the installer on a machine whose settings have `auto` keeps it, and gives a warning.

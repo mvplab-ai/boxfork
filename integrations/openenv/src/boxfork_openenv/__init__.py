@@ -49,4 +49,4 @@ __all__ = [
     "ENV_YAML",
     "START_OPTIONS",
 ]
-__version__ = "0.5.1"
+__version__ = "0.6.0"
