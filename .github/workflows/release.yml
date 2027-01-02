@@ -106,21 +106,48 @@ jobs:
         run: |
           prev="$(git describe --tags --abbrev=0 --match 'v[0-9]*.[0-9]*.[0-9]*' "$GITHUB_SHA^" 2>/dev/null || true)"
           {
-            echo "## Install"
-            echo
-            echo "On a Linux machine, x86_64 or arm64:"
-            echo
-            echo '```sh'
-            echo "curl -fsSL https://github.com/$REPO/releases/download/$TAG/install.sh | sudo sh"
-            echo '```'
-            echo
-            echo "## The client on a Mac"
-            echo
-            echo "The CLI and the MCP server \`boxfork mcp\`, for a Mac with an Apple chip or an Intel chip. It puts \`boxfork\` in \`~/.local/bin\`, without sudo, and it installs no daemon:"
-            echo
-            echo '```sh'
-            echo "curl -fsSL https://github.com/$REPO/releases/download/$TAG/install-client.sh | sh"
-            echo '```'
+            # The install steps verify the files before a script runs: no pipe into a shell.
+            sed -e "s|@TAG@|$TAG|g" -e "s|@REPO@|$REPO|g" <<'NOTES'
+          ## Install
+
+          On a Linux machine, x86_64 or arm64. Download the release, verify it, and only then run the installer, which runs as root. The checks need the [GitHub CLI](https://cli.github.com), signed in:
+
+          ```sh
+          TAG=@TAG@
+          ARCH=$(uname -m | sed 's/x86_64/amd64/; s/aarch64/arm64/')
+          mkdir -p "boxfork-$TAG" && cd "boxfork-$TAG"
+          for f in install.sh "boxfork-linux-$ARCH.tar.gz" SHA256SUMS; do
+            curl -fsSLO "https://github.com/@REPO@/releases/download/$TAG/$f"
+          done
+          sha256sum -c SHA256SUMS --ignore-missing
+          for f in install.sh "boxfork-linux-$ARCH.tar.gz"; do
+            gh attestation verify "$f" --repo @REPO@ \
+              --signer-workflow @REPO@/.github/workflows/release.yml --source-ref "refs/tags/$TAG"
+          done
+          sudo sh install.sh --from "./boxfork-linux-$ARCH.tar.gz"
+          ```
+
+          If a check fails, stop, and do not run the installer.
+
+          ## The client on a Mac
+
+          The CLI and the MCP server `boxfork mcp`, for a Mac with an Apple chip or an Intel chip. It puts `boxfork` in `~/.local/bin`, without sudo, and it installs no daemon:
+
+          ```sh
+          TAG=@TAG@
+          ARCH=$( [ "$(sysctl -n hw.optional.arm64 2>/dev/null)" = 1 ] && echo arm64 || echo amd64 )
+          mkdir -p "boxfork-$TAG" && cd "boxfork-$TAG"
+          for f in install-client.sh "boxfork-darwin-$ARCH.tar.gz" SHA256SUMS; do
+            curl -fsSLO "https://github.com/@REPO@/releases/download/$TAG/$f"
+          done
+          shasum -a 256 -c SHA256SUMS --ignore-missing
+          for f in install-client.sh "boxfork-darwin-$ARCH.tar.gz"; do
+            gh attestation verify "$f" --repo @REPO@ \
+              --signer-workflow @REPO@/.github/workflows/release.yml --source-ref "refs/tags/$TAG"
+          done
+          sh install-client.sh --from "./boxfork-darwin-$ARCH.tar.gz"
+          ```
+          NOTES
             echo
             echo "## Python packages"
             echo
@@ -131,12 +158,9 @@ jobs:
             echo
             echo "\`boxfork-openenv\` is the provider of OpenEnv. The SDK \`boxfork\` needs nothing else."
             echo
-            echo "## Verify the files"
+            echo "## Verify the image"
             echo
             echo '```sh'
-            echo "sha256sum -c SHA256SUMS --ignore-missing      # on a Mac: shasum -a 256 -c SHA256SUMS --ignore-missing"
-            echo "gh attestation verify boxfork-linux-amd64.tar.gz --repo $REPO \\"
-            echo "  --signer-workflow $REPO/.github/workflows/release.yml --source-ref refs/tags/$TAG"
             echo "gh attestation verify oci://ghcr.io/$REPO_OWNER/boxfork:$VERSION --repo $REPO \\"
             echo "  --signer-workflow $REPO/.github/workflows/release.yml --source-ref refs/tags/$TAG"
             echo '```'
