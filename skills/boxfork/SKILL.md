@@ -35,7 +35,7 @@ Do these checks in this sequence, and stop at the first one that applies:
    Give the person these steps, and run them only after a yes. They download one release, verify it, and only then run the script:
 
    ```sh
-   TAG=v0.5.1
+   TAG=v0.6.0
    ARCH=$( [ "$(sysctl -n hw.optional.arm64 2>/dev/null)" = 1 ] && echo arm64 || echo amd64 )
    mkdir -p "boxfork-$TAG" && cd "boxfork-$TAG"
    for f in install-client.sh "boxfork-darwin-$ARCH.tar.gz" SHA256SUMS; do

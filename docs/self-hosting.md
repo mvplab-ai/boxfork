@@ -16,7 +16,7 @@ These four steps take a new Linux machine to a service that you use from your ow
 ```sh
 # 1. On the machine: download and verify a release, then install Docker if it is missing, gVisor, boxfork and its service.
 #    At the end of the output, the line "isolation" must show "gvisor", and the test sandbox must pass.
-TAG=v0.5.1
+TAG=v0.6.0
 ARCH=$(uname -m | sed 's/x86_64/amd64/; s/aarch64/arm64/')
 mkdir -p "boxfork-$TAG" && cd "boxfork-$TAG"
 for f in install.sh "boxfork-linux-$ARCH.tar.gz" SHA256SUMS; do
@@ -195,7 +195,7 @@ Do steps 1 to 3 on the machine, and step 4 on your own computer. Step 5 is for o
 Do these steps on the machine. They download one release, prove that the project built each file, and then run the installer as root from those files:
 
 ```sh
-TAG=v0.5.1
+TAG=v0.6.0
 ARCH=$(uname -m | sed 's/x86_64/amd64/; s/aarch64/arm64/')
 mkdir -p "boxfork-$TAG" && cd "boxfork-$TAG"
 for f in install.sh "boxfork-linux-$ARCH.tar.gz" SHA256SUMS; do

@@ -52,7 +52,7 @@ On the Linux machine, download one release, verify it, and then run its installe
 The installer runs as root, so run it only after both checks pass. The checks need the [GitHub CLI](https://cli.github.com), signed in.
 
 ```sh
-TAG=v0.5.1
+TAG=v0.6.0
 ARCH=$(uname -m | sed 's/x86_64/amd64/; s/aarch64/arm64/')
 mkdir -p "boxfork-$TAG" && cd "boxfork-$TAG"
 for f in install.sh "boxfork-linux-$ARCH.tar.gz" SHA256SUMS; do
@@ -66,7 +66,7 @@ done
 sudo sh install.sh --from "./boxfork-linux-$ARCH.tar.gz"  # only after both checks pass
 ```
 
-For the Python SDK: `python3 -m venv .venv && . .venv/bin/activate && pip install boxfork==0.5.1`.
+For the Python SDK: `python3 -m venv .venv && . .venv/bin/activate && pip install boxfork==0.6.0`.
 
 Your laptop needs only a client. [Install the client on a Mac](docs/install.md#install-the-client-on-a-mac) gives the same steps for `install-client.sh`: it puts the CLI and `boxfork mcp` in `~/.local/bin`, without `sudo`.
 It installs no daemon. [Install a verified release](docs/install.md#install-a-verified-release) tells what each check proves. With release 0.4.1 and the releases before it, build the client on a Mac from the source with Go.
@@ -431,7 +431,7 @@ A GPU machine needs the NVIDIA driver from its machine image. The machine needs 
 ```sh
 # 1. On the machine: download and verify a release, then install Docker if it is missing, gVisor, boxfork and its service.
 #    At the end of the output, the line "isolation" must show "gvisor", and the test sandbox must pass.
-TAG=v0.5.1
+TAG=v0.6.0
 ARCH=$(uname -m | sed 's/x86_64/amd64/; s/aarch64/arm64/')
 mkdir -p "boxfork-$TAG" && cd "boxfork-$TAG"
 for f in install.sh "boxfork-linux-$ARCH.tar.gz" SHA256SUMS; do
@@ -456,7 +456,7 @@ boxfork kill $id
 ssh -N -L 7070:127.0.0.1:7070 <user>@<machine> &
 export BOXFORK_URL=http://127.0.0.1:7070
 export BOXFORK_API_KEY=<the key from step 2>
-python3 -m venv .venv && . .venv/bin/activate && pip install boxfork==0.5.1
+python3 -m venv .venv && . .venv/bin/activate && pip install boxfork==0.6.0
 #    On a Mac, the client: the steps of docs/install.md#install-the-client-on-a-mac.
 ```
 
