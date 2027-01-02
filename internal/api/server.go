@@ -386,6 +386,143 @@ func (s *Server) writeErr(w http.ResponseWriter, r *http.Request, err error) {
 	}
 }
 
+// execEventCode gives the API's code of an error that a streamed command
+// reports in an error event after its status line. An empty string leaves the
+// code out, as for a lost connection to the sandbox.
+func execEventCode(err error) string {
+	var (
+		inv    *sandbox.InvalidError
+		limit  *sandbox.LimitError
+		noGPU  *gpu.ErrUnavailable
+		fsErr  *sandbox.FSError
+		big    *http.MaxBytesError
+		inUse  *sandbox.InUseError
+		stuck  *sandbox.StuckError
+		exists *sandbox.ExistsError
+		unsup  *sandbox.UnsupportedError
+		bridge *sandbox.BridgeError
+		denied *sandbox.NotPermittedError
+		owner  *sandbox.ForeignError
+	)
+	switch {
+	case errors.As(err, &bridge):
+		return bridge.Code
+	case errors.Is(err, engine.ErrHelperTooOld):
+		return sandbox.CodeHelperTooOld
+	case errors.As(err, &unsup):
+		return "unsupported"
+	case errors.As(err, &denied):
+		return "not_permitted"
+	case errors.Is(err, engine.ErrUnsupported):
+		return "unsupported"
+	case errors.Is(err, engine.ErrInvalid):
+		return "invalid_request"
+	case errors.Is(err, engine.ErrNoRoom):
+		return "limit_reached"
+	case errors.As(err, &stuck):
+		return "sandbox_stuck"
+	case errors.Is(err, sandbox.ErrVolumeNotFound):
+		return "volume_not_found"
+	case errors.As(err, &exists):
+		return "already_exists"
+	case errors.Is(err, sandbox.ErrSnapshotNotFound):
+		return "snapshot_not_found"
+	case errors.Is(err, sandbox.ErrPoolNotFound):
+		return "pool_not_found"
+	case errors.As(err, &inUse):
+		return "in_use"
+	case errors.As(err, &owner):
+		return "foreign"
+	case errors.Is(err, sandbox.ErrNotFound):
+		return "sandbox_not_found"
+	case errors.Is(err, sandbox.ErrPaused):
+		return "sandbox_paused"
+	case errors.Is(err, sandbox.ErrReset):
+		return "sandbox_reset"
+	case errors.Is(err, sandbox.ErrStopping):
+		return "daemon_stopping"
+	case errors.As(err, &inv):
+		return "invalid_request"
+	case errors.As(err, &limit):
+		return "limit_reached"
+	case errors.As(err, &noGPU):
+		return "gpu_unavailable"
+	case errors.Is(err, sandbox.ErrGPUCheck):
+		return "gpu_check_failed"
+	case errors.As(err, &fsErr):
+		return fsErr.Code
+	case errors.As(err, &big):
+		return "too_large"
+	}
+	return ""
+}
+
+func sendExecError(send func(event) bool, err error) {
+	send(event{Type: "error", Message: err.Error(), Code: execEventCode(err)})
+}
+
+type execReady struct {
+	p   *sandbox.Process
+	err error
+}
+
+// pumpExec writes the events of a running command to its stream, with an
+// empty line each beat when the client asked for beats.
+func pumpExec(ctx context.Context, p *sandbox.Process, quiet *time.Timer, tick <-chan time.Time, beat time.Duration, send func(event) bool, sendBeat func() bool) {
+	type next struct {
+		ev  sandbox.Event
+		err error
+	}
+	events, done := make(chan next), make(chan struct{})
+	defer close(done)
+	go func() {
+		for {
+			ev, err := p.Next()
+			select {
+			case events <- next{ev, err}:
+			case <-done:
+				return
+			}
+			if err != nil || ev.Type == "exit" {
+				return
+			}
+		}
+	}()
+	for {
+		var got next
+		select {
+		case got = <-events:
+		case <-tick:
+			if !sendBeat() {
+				return
+			}
+			if quiet != nil {
+				quiet.Reset(beat)
+			}
+			continue
+		}
+		if quiet != nil {
+			quiet.Reset(beat)
+		}
+		ev, err := got.ev, got.err
+		if err != nil {
+			if ctx.Err() == nil {
+				// The status line is already sent, so the failure is an event.
+				sendExecError(send, err)
+			}
+			return
+		}
+		out := event{Type: ev.Type, PID: ev.PID, Data: ev.Data}
+		if ev.Exit != nil {
+			code := ev.Exit.ExitCode
+			out.ExitCode, out.Signal, out.TimedOut, out.Error = &code, ev.Exit.Signal, ev.Exit.TimedOut, ev.Exit.Error
+		}
+		if !send(out) || ev.Type == "exit" {
+			return
+		}
+	}
+}
+
 func (s *Server) auth(next http.HandlerFunc) http.Handler { return RequireKey(s.Key, next) }
 
 // RequireKey lets a request through only if it carries the API key. An empty
@@ -925,35 +1062,53 @@ func (s *Server) exec(w http.ResponseWriter, r *http.Request) error {
 	}
 
 	spec.Stdin = stdin != nil
-	p, err := s.Manager.Exec(ctx, id, spec)
-	if err != nil {
-		return err
-	}
-	defer p.Close()
-	stop := context.AfterFunc(ctx, func() { p.Close() })
-	defer stop()
-	if stdin != nil {
-		go func() {
-			if p.Write(stdin) == nil {
-				p.CloseStdin()
-			}
-		}()
-	}
-
-	// With BeatHeader, a silent command's stream gets an empty line each
-	// beat. Without it, the stream is as it always was.
 	beat := s.StreamBeat
 	if beat <= 0 {
 		beat = DefaultStreamBeat
 	}
-	var quiet *time.Timer
-	var tick <-chan time.Time // nil, so never ready, without the header
-	if r.Header.Get(BeatHeader) != "" {
-		quiet = time.NewTimer(beat)
-		defer quiet.Stop()
-		tick = quiet.C
-		w.Header().Set(BeatHeader, strconv.FormatFloat(beat.Seconds(), 'f', -1, 64))
+	// Without the header, the stream is as it always was: the status line
+	// comes after Manager.Exec starts the command.
+	if r.Header.Get(BeatHeader) == "" {
+		p, err := s.Manager.Exec(ctx, id, spec)
+		if err != nil {
+			return err
+		}
+		defer p.Close()
+		stop := context.AfterFunc(ctx, func() { p.Close() })
+		defer stop()
+		if stdin != nil {
+			go func() {
+				if p.Write(stdin) == nil {
+					p.CloseStdin()
+				}
+			}()
+		}
+		w.Header().Set("Content-Type", "application/x-ndjson")
+		w.Header().Set("Cache-Control", "no-store")
+		w.Header().Set("X-Accel-Buffering", "no") // ask proxies not to hold lines back
+		w.WriteHeader(http.StatusOK)
+		flusher, _ := w.(http.Flusher)
+		flushed := func(err error) bool {
+			if err == nil && flusher != nil {
+				flusher.Flush()
+			}
+			return err == nil
+		}
+		enc := json.NewEncoder(w)
+		send := func(ev event) bool { return flushed(enc.Encode(ev)) }
+		pumpExec(ctx, p, nil, nil, beat, send, nil)
+		return nil
 	}
+
+	// A client that asks for the beat gets the status line and the header
+	// before Manager.Exec waits for a reset or wakes a suspended sandbox.
+	// The beat lines show that the daemon is there during that wait.
+	if err := s.Manager.CheckCommand(id, spec); err != nil {
+		return err
+	}
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	w.Header().Set(BeatHeader, strconv.FormatFloat(beat.Seconds(), 'f', -1, 64))
 	w.Header().Set("Content-Type", "application/x-ndjson")
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("X-Accel-Buffering", "no") // ask proxies not to hold lines back
@@ -967,64 +1122,64 @@ func (s *Server) exec(w http.ResponseWriter, r *http.Request) error {
 	}
 	enc := json.NewEncoder(w)
 	send := func(ev event) bool { return flushed(enc.Encode(ev)) }
-
-	// The events come from a goroutine, so that a beat can come between
-	// two of them. The goroutine ends when the handler does: the deferred
-	// Close ends the read it waits in.
-	type next struct {
-		ev  sandbox.Event
-		err error
+	sendBeat := func() bool {
+		_, err := io.WriteString(w, "\n")
+		return flushed(err)
 	}
-	events, done := make(chan next), make(chan struct{})
-	defer close(done)
+	quiet := time.NewTimer(beat)
+	defer quiet.Stop()
+	tick := quiet.C
+
+	ready := make(chan execReady, 1)
 	go func() {
-		for {
-			ev, err := p.Next()
-			select {
-			case events <- next{ev, err}:
-			case <-done:
-				return
-			}
-			if err != nil || ev.Type == "exit" {
-				return
-			}
+		p, err := s.Manager.Exec(ctx, id, spec)
+		ready <- execReady{p, err}
+	}()
+	var p *sandbox.Process
+	gotReady := false
+	defer func() {
+		if !gotReady {
+			// The handler left while Exec was still under way. Its context
+			// is cancelled; close a process that it still makes.
+			go func() {
+				if got := <-ready; got.p != nil {
+					got.p.Close()
+				}
+			}()
 		}
 	}()
-	for {
-		var got next
+	for p == nil {
 		select {
-		case got = <-events:
+		case got := <-ready:
+			gotReady = true
+			if got.err != nil {
+				if ctx.Err() == nil {
+					sendExecError(send, got.err)
+				}
+				return nil
+			}
+			p = got.p
 		case <-tick:
-			if _, err := io.WriteString(w, "\n"); !flushed(err) {
+			if !sendBeat() {
 				return nil
 			}
 			quiet.Reset(beat)
-			continue
-		}
-		if quiet != nil {
-			quiet.Reset(beat)
-		}
-		ev, err := got.ev, got.err
-		if err != nil {
-			if ctx.Err() == nil {
-				// The status line is already sent, so the failure is an event.
-				ev := event{Type: "error", Message: err.Error()}
-				if errors.Is(err, sandbox.ErrReset) {
-					ev.Code = "sandbox_reset"
-				}
-				send(ev)
-			}
-			return nil
-		}
-		out := event{Type: ev.Type, PID: ev.PID, Data: ev.Data}
-		if ev.Exit != nil {
-			code := ev.Exit.ExitCode
-			out.ExitCode, out.Signal, out.TimedOut, out.Error = &code, ev.Exit.Signal, ev.Exit.TimedOut, ev.Exit.Error
-		}
-		if !send(out) || ev.Type == "exit" {
+		case <-ctx.Done():
 			return nil
 		}
 	}
+	defer p.Close()
+	stop := context.AfterFunc(ctx, func() { p.Close() })
+	defer stop()
+	if stdin != nil {
+		go func() {
+			if p.Write(stdin) == nil {
+				p.CloseStdin()
+			}
+		}()
+	}
+	pumpExec(ctx, p, quiet, tick, beat, send, sendBeat)
+	return nil
 }
 
 // entry is a file or directory as the API shows it. The mode is octal text,

@@ -481,7 +481,7 @@ func (s *Session) Call(ctx context.Context, name string, args json.RawMessage) (
 	call := func() (tools.Result, error) {
 		done, warning := s.hold(ctx, name, args, limit)
 		defer done()
-		res, err := s.Backend.CallTool(ctx, name, args)
+		res, err := s.callTool(ctx, name, args)
 		if warning != "" {
 			res.Text = warning + "\n\n" + res.Text
 		}

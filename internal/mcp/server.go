@@ -44,6 +44,10 @@ const (
 	maxLine = 9 << 20
 	// grace is how long calls still running get once the agent has hung up.
 	grace = 5 * time.Second
+	// settle is how long a streamed sandbox_exec call that waits for the
+	// answer header of the daemon gets after the input ends, before it is
+	// cancelled at once.
+	settle = 200 * time.Millisecond
 )
 
 // instructions tell the agent how this session works, its rules included.
@@ -82,8 +86,55 @@ type Server struct {
 	gone context.CancelFunc
 
 	mu      sync.Mutex
-	running map[string]context.CancelFunc
+	running map[string]*activeCall
 	wg      sync.WaitGroup
+}
+
+// activeCall is one tools/call that runs.
+type activeCall struct {
+	cancel   context.CancelFunc
+	progress *callProgress
+}
+
+// callProgress says whether a call waits for the answer header of a streamed
+// sandbox_exec. Only such a call is cancelled at once when the input ends.
+type callProgress struct {
+	mu      sync.Mutex
+	waiting bool
+}
+
+func (p *callProgress) waitForAnswer() {
+	p.mu.Lock()
+	p.waiting = true
+	p.mu.Unlock()
+}
+
+func (p *callProgress) answered() {
+	p.mu.Lock()
+	p.waiting = false
+	p.mu.Unlock()
+}
+
+func (p *callProgress) waitsForAnswer() bool {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.waiting
+}
+
+type progressKey struct{}
+
+// markCallWaiting records that the call in ctx waits for an answer header.
+func markCallWaiting(ctx context.Context) {
+	if p, ok := ctx.Value(progressKey{}).(*callProgress); ok {
+		p.waitForAnswer()
+	}
+}
+
+// markCallAnswered records that the call in ctx received its answer.
+func markCallAnswered(ctx context.Context) {
+	if p, ok := ctx.Value(progressKey{}).(*callProgress); ok {
+		p.answered()
+	}
 }
 
 type message struct {
@@ -184,7 +235,7 @@ func (s *Server) Serve(ctx context.Context, in io.Reader, out io.Writer) error {
 		s.Log = slog.New(slog.NewTextHandler(io.Discard, nil))
 	}
 	s.out = out
-	s.running = map[string]context.CancelFunc{}
+	s.running = map[string]*activeCall{}
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	s.gone = cancel
@@ -231,13 +282,38 @@ loop:
 		}
 	}
 	// The agent has stopped sending. Calls already running may finish and
-	// answer, briefly; then they are stopped.
+	// answer, briefly; then they are stopped. After the end of the input, a
+	// streamed sandbox_exec that still waits for the answer header of the
+	// daemon is stopped at once.
 	done := make(chan struct{})
 	go func() { s.wg.Wait(); close(done) }()
+	limit := time.NewTimer(grace)
+	defer limit.Stop()
+	var settleAt <-chan time.Time
+	if errors.Is(err, io.EOF) {
+		t := time.NewTimer(settle)
+		defer t.Stop()
+		settleAt = t.C
+	}
 	select {
 	case <-done:
-	case <-time.After(grace):
+	case <-settleAt:
+		s.cancelWaiting()
+		select {
+		case <-done:
+		case <-limit.C:
+			cancel()
+			<-done
+		case <-ctx.Done():
+			cancel()
+			<-done
+		}
+	case <-limit.C:
+		cancel()
+		<-done
 	case <-ctx.Done():
+		cancel()
+		<-done
 	}
 	cancel()
 	<-done
@@ -394,9 +470,25 @@ func (s *Server) notified(msg message) {
 		return
 	}
 	s.mu.Lock()
-	cancel := s.running[string(p.RequestID)]
+	call := s.running[string(p.RequestID)]
 	s.mu.Unlock()
-	if cancel != nil {
+	if call != nil {
+		call.cancel()
+	}
+}
+
+// cancelWaiting cancels the streamed sandbox_exec calls that still wait for
+// the answer header of the daemon.
+func (s *Server) cancelWaiting() {
+	s.mu.Lock()
+	var cancels []context.CancelFunc
+	for _, call := range s.running {
+		if call.progress.waitsForAnswer() {
+			cancels = append(cancels, call.cancel)
+		}
+	}
+	s.mu.Unlock()
+	for _, cancel := range cancels {
 		cancel()
 	}
 }
@@ -421,6 +513,7 @@ func (s *Server) call(ctx context.Context, msg message, to answer) {
 	}
 	key := string(msg.ID)
 	ctx, cancel := context.WithCancel(ctx)
+	ctx = context.WithValue(ctx, progressKey{}, &callProgress{})
 	s.mu.Lock()
 	if _, busy := s.running[key]; busy {
 		s.mu.Unlock()
@@ -428,7 +521,8 @@ func (s *Server) call(ctx context.Context, msg message, to answer) {
 		to(envelope(msg.ID, nil, &rpcError{Code: codeInvalidRequest, Message: "a request with this id is still running"}))
 		return
 	}
-	s.running[key] = cancel
+	call := &activeCall{cancel: cancel, progress: ctx.Value(progressKey{}).(*callProgress)}
+	s.running[key] = call
 	s.mu.Unlock()
 
 	s.wg.Add(1)
