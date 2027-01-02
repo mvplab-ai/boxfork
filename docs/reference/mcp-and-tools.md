@@ -974,7 +974,7 @@ If the command cannot start, the result is `failed` with the text `The command c
 #### A daemon that does not send bytes
 
 The MCP server runs a foreground `sandbox_exec` call on the stream of `POST /v1/sandboxes/{id}/exec` with `"stream": true` and the header `X-Boxfork-Beat`.
-A daemon of 0.5.0 or later sends status 200 and the header `X-Boxfork-Beat` before it wakes or resets the sandbox. The client waits without a limit before that header.
+A daemon of 0.6.1 or later sends status 200 and the header `X-Boxfork-Beat` before it wakes or resets the sandbox. A daemon from 0.5.0 to 0.6.0 sends them after that wait. The client waits without a limit before that header.
 The daemon sends an empty line after each beat without an event, which is 15 seconds with the default settings. The empty line shows that the daemon and the connection are there while the command is silent or the sandbox wakes.
 
 When the answer has the header `X-Boxfork-Beat`, the MCP server starts the watch at that header. If the stream then sends no byte, not even an empty line, for three beats, the MCP server stops the wait.

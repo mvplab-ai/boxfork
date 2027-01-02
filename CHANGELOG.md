@@ -6,6 +6,18 @@ The notes of each release on [GitHub Releases](https://github.com/mvplab-ai/boxf
 
 To upgrade a machine, do the verified install steps again with the new `TAG`. [docs/self-hosting.md](docs/self-hosting.md#upgrade) gives the steps.
 
+## Unreleased
+
+These changes are planned for release 0.6.1.
+
+### Fixed
+
+- `boxfork mcp` and `boxfork exec` stop the wait on a stream that sends no byte, not even an empty line of `X-Boxfork-Beat`, for three beats ([#205](https://github.com/mvplab-ai/boxfork/issues/205)).
+  The error says that the daemon did not answer for 45 s, and `sandbox_exec` gives the code `daemon_unreachable`.
+  A daemon of 0.4.1 or earlier sends no empty line, and the client keeps the wait that it had.
+- With `X-Boxfork-Beat`, the daemon sends status 200 and the header before it wakes or resets a sandbox. It sends empty lines during that wait, and a failure after the status line is an error event with its code.
+- After the input of `boxfork mcp` ends, only a streamed `sandbox_exec` that waits for the answer header stops at once. Other calls keep the 5-second grace.
+
 ## 0.6.0 - 1 January 2027
 
 Read this item before you upgrade:
@@ -19,14 +31,6 @@ Read this item before you upgrade:
 - The default of `boxfork serve --isolation` is `gvisor`, not `auto` ([#216](https://github.com/mvplab-ai/boxfork/issues/216), decision 49).
   A daemon gives plain containers only when a person names them, and its error says what to do on Linux and on macOS.
   The installer and `cloud-startup.sh` write `gvisor` for a new machine. A run of the installer on a machine whose settings have `auto` keeps it, and gives a warning.
-
-### Fixed
-
-- `boxfork mcp` and `boxfork exec` stop the wait on a stream that sends no byte, not even an empty line of `X-Boxfork-Beat`, for three beats ([#205](https://github.com/mvplab-ai/boxfork/issues/205)).
-  The error says that the daemon did not answer for 45 s, and `sandbox_exec` gives the code `daemon_unreachable`.
-  A daemon of 0.4.1 or earlier sends no empty line, and the client keeps the wait that it had.
-- With `X-Boxfork-Beat`, the daemon sends status 200 and the header before it wakes or resets a sandbox. It sends empty lines during that wait, and a failure after the status line is an error event with its code.
-- After the input of `boxfork mcp` ends, only a streamed `sandbox_exec` that waits for the answer header stops at once. Other calls keep the 5-second grace.
 
 ## 0.5.1 - 26 December 2026
 
